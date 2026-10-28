@@ -1,0 +1,44 @@
+# -------------------------------------------------------------------------- #
+# Projeto Quartus do MIPS simplificado (APS1 - DESCOMP)
+# Placa DE1-SoC: Cyclone V 5CEBA4F23C7
+# -------------------------------------------------------------------------- #
+
+set_global_assignment -name FAMILY "Cyclone V"
+set_global_assignment -name DEVICE 5CEBA4F23C7
+set_global_assignment -name TOP_LEVEL_ENTITY mips_word_toplevel
+set_global_assignment -name ORIGINAL_QUARTUS_VERSION 25.1
+set_global_assignment -name LAST_QUARTUS_VERSION "25.1std.0 Lite Edition"
+set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
+
+# -------------------------------------------------------------------------- #
+# Fontes VHDL
+# a ordem importa: as entidades usadas como componentes vem antes
+# -------------------------------------------------------------------------- #
+
+# ULA (APS1 parte 3)
+set_global_assignment -name VHDL_FILE ../src/ula_fullAdder.vhd
+set_global_assignment -name VHDL_FILE ../src/ula_logicUnit.vhd
+set_global_assignment -name VHDL_FILE ../src/ula_1bit.vhd
+set_global_assignment -name VHDL_FILE ../src/ula_32bits.vhd
+set_global_assignment -name VHDL_FILE ../src/ula_flags.vhd
+set_global_assignment -name VHDL_FILE ../src/ula.vhd
+
+# memorias (APS1 parte 4)
+set_global_assignment -name VHDL_FILE ../src/mips_rom.vhd
+set_global_assignment -name VHDL_FILE ../src/mips_ram.vhd
+
+# demais componentes do datapath
+set_global_assignment -name VHDL_FILE ../src/mips_pc_reg.vhd
+set_global_assignment -name VHDL_FILE ../src/mips_reg_file.vhd
+set_global_assignment -name VHDL_FILE ../src/mips_sign_extender.vhd
+set_global_assignment -name VHDL_FILE ../src/mips_mux2.vhd
+set_global_assignment -name VHDL_FILE ../src/mips_mux4.vhd
+set_global_assignment -name VHDL_FILE ../src/mips_decoder.vhd
+
+# toplevel
+set_global_assignment -name VHDL_FILE ../src/mips_word_toplevel.vhd
+
+# toplevels auxiliares (nao sao o top do projeto)
+set_global_assignment -name VHDL_FILE ../src/toplevel_ula.vhd
+set_global_assignment -name VHDL_FILE ../src/TOP_LEVEL.vhd
