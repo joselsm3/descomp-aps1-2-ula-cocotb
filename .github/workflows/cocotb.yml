@@ -9,15 +9,27 @@ on:
       - test/**
 
 jobs:
-  quartus:
-    name: Cocotb test
+  cocotb:
+    name: Cocotb (${{ matrix.name }})
     runs-on: ubuntu-latest
     container:
       image: rafaelcorsi/pl-descomp-cocotb:latest
       options: -v ${{ github.workspace }}:/var/www
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ULA
+            target: ula
+          - name: ROM
+            target: rom
+          - name: RAM
+            target: ram
+
     steps:
     - name: Check out the repo
       uses: actions/checkout@v3
 
-    - name: Run test
-      run: make -C /var/www/test/
+    - name: Run test (${{ matrix.name }})
+      run: make -C /var/www/test/ ${{ matrix.target }}
