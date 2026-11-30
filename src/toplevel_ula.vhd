@@ -4,8 +4,7 @@
 -- Entradas (10 chaves):
 --   SW(2 downto 0) -> operando A
 --   SW(5 downto 3) -> operando B
---   SW(8 downto 6) -> control da ULA
---   SW(9)          -> nao utilizado
+--   SW(9 downto 6) -> control da ULA (4 bits)
 --
 -- Saidas (10 LEDs):
 --   LEDR(2 downto 0) -> resultado
@@ -16,6 +15,16 @@
 -- Os operandos sao colocados nos bits mais significativos (31 downto 29)
 -- para que as flags de negativo e overflow possam ser observadas com
 -- apenas 3 chaves por operando.
+--
+-- NOTA: o control passou de 3 para 4 bits quando a ULA ganhou
+-- comparacoes, deslocamentos e lui, entao SW(9) deixou de ser a chave
+-- nao utilizada e virou o bit mais significativo do control.
+--
+-- Com os operandos nos bits altos, as operacoes de deslocamento e lui
+-- aparecem nos LEDs de forma pouco informativa (o deslocamento usa
+-- A(4 downto 0), que aqui e sempre zero). Este toplevel continua util
+-- para as operacoes aritmeticas e logicas; a cobertura completa da ULA
+-- esta nos testes cocotb.
 -------------------------------------------------
 
 library ieee;
@@ -38,7 +47,7 @@ architecture RTL of toplevel_ula is
     port (
       A             : in  std_logic_vector(31 downto 0);
       B             : in  std_logic_vector(31 downto 0);
-      control       : in  std_logic_vector(2 downto 0);
+      control       : in  std_logic_vector(3 downto 0);
       result        : out std_logic_vector(31 downto 0);
       flag_neg      : out std_logic;
       flag_zero     : out std_logic;
@@ -62,7 +71,7 @@ begin
     port map (
       A             => a_in,
       B             => b_in,
-      control       => SW(8 downto 6),
+      control       => SW(9 downto 6),
       result        => result_int,
       flag_neg      => neg_int,
       flag_zero     => zero_int,

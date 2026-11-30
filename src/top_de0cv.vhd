@@ -1,0 +1,245 @@
+-------------------------------------------------
+-- Toplevel da FPGA (placa Terasic DE0-CV, Cyclone V 5CEBA4F23C7)
+--
+-- Este e o TOP_LEVEL_ENTITY do projeto Quartus. Ele existe por duas
+-- razoes:
+--
+--   1. Dar pinos de verdade ao SoC (clock, reset, serial).
+--
+--   2. Dar OBSERVABILIDADE. Sem saidas ligadas a pinos, o Quartus poda
+--      o design inteiro: como o banco de registradores e a RAM so
+--      alimentam a si mesmos, a sintese reportava "pc_debug is stuck
+--      at GND" e 94 registradores no total. Qualquer numero de
+--      ALMs ou de Fmax tirado dali seria ficcao. Com PC e LEDs
+--      ligados a pinos, o design precisa existir de verdade.
+--
+-- =====================================================================
+-- PINOS
+-- =====================================================================
+--
+--   CLOCK_50    clock de 50 MHz da placa (dividido para 25 MHz)
+--   KEY(0)      reset (os botoes da DE0-CV sao ATIVOS EM BAIXO)
+--   SW(9)       escolhe o que aparece nos displays
+--               '0' = PC, '1' = instrucao atual
+--   LEDR        atividade e estado
+--   HEX0..HEX5  PC ou instrucao, em hexadecimal
+--   GPIO_0(0)   UART TX  (sai da placa)
+--   GPIO_0(1)   UART RX  (entra na placa)
+--
+-- A serial usa dois pinos do GPIO_0 porque a DE0-CV nao tem conversor
+-- USB-serial embutido. Ligue um modulo FTDI/CP2102 de 3,3 V:
+--
+--   GPIO_0(0) -> RXD do modulo
+--   GPIO_0(1) <- TXD do modulo
+--   GND       -- GND do modulo   (obrigatorio: terra comum)
+--
+--   ATENCAO: o modulo TEM que ser de 3,3 V. Um de 5 V danifica o pino.
+--
+-- =====================================================================
+-- CLOCK: POR QUE 25 MHz E NAO 50 MHz
+-- =====================================================================
+--
+-- O oscilador da placa da 50 MHz, mas o processador roda em 25 MHz,
+-- obtidos dividindo esse clock por 2.
+--
+-- A razao e timing, medida e nao estimada. Compilado diretamente a
+-- 50 MHz, o Timing Analyzer reportava:
+--
+--     Fmax         = 36,84 MHz   (modelo Slow 1100mV 85C)
+--     Setup slack  = -3,571 ns   (VIOLADO)
+--     TNS          = -829 ns
+--
+-- Ou seja, o circuito NAO fecha timing a 50 MHz: gravado assim ele
+-- funcionaria de forma intermitente, dependendo de temperatura e do
+-- lote do chip. Isso nao e aceitavel.
+--
+-- O limite vem do caminho combinatorio de um processador single-cycle
+-- com ULA ripple-carry:
+--
+--     PC -> ROM -> decoder/banco -> mux -> ULA (32 carries em cadeia)
+--        -> mux -> banco de registradores
+--
+-- Manter a ULA estrutural (celulas de 1 bit em cadeia, como no APS1)
+-- foi uma decisao de projeto deliberada. A consequencia e um Fmax
+-- baixo, e a resposta certa e respeitar esse Fmax em vez de ignorar a
+-- violacao.
+--
+-- A 25 MHz (periodo de 40 ns) ha folga confortavel sobre os 36,84 MHz
+-- medidos. A divisao e por um flip-flop simples, e o mips.sdc declara
+-- o clock derivado com create_generated_clock para o Timing Analyzer
+-- analisar o dominio correto.
+--
+-- A UART acompanha: CLKS_PER_BIT passa a ser calculado sobre 25 MHz.
+--
+-- Nessa velocidade o PC ainda avanca rapido demais para a vista, entao
+-- os displays mostram um borrao enquanto o programa roda. Eles ficam
+-- uteis quando o programa para num laco (fim de execucao ou espera
+-- pela serial), onde o valor congela e pode ser lido.
+-------------------------------------------------
+
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+-------------------------------------------------
+
+entity top_de0cv is
+  port (
+    CLOCK_50 : in  std_logic;
+    KEY      : in  std_logic_vector(3 downto 0);
+    SW       : in  std_logic_vector(9 downto 0);
+    LEDR     : out std_logic_vector(9 downto 0);
+    HEX0     : out std_logic_vector(6 downto 0);
+    HEX1     : out std_logic_vector(6 downto 0);
+    HEX2     : out std_logic_vector(6 downto 0);
+    HEX3     : out std_logic_vector(6 downto 0);
+    HEX4     : out std_logic_vector(6 downto 0);
+    HEX5     : out std_logic_vector(6 downto 0);
+    GPIO_0   : inout std_logic_vector(35 downto 0)
+  );
+end entity top_de0cv;
+
+-------------------------------------------------
+
+architecture RTL of top_de0cv is
+
+  component mips_soc is
+    generic (CLKS_PER_BIT : natural);
+    port (
+      clk         : in  std_logic;
+      reset       : in  std_logic;
+      uart_rx_pin : in  std_logic;
+      uart_tx_pin : out std_logic;
+      except      : out std_logic;
+      pc_debug    : out std_logic_vector(31 downto 0);
+      inst_debug  : out std_logic_vector(31 downto 0)
+    );
+  end component;
+
+  -- O processador roda a 25 MHz (CLOCK_50 dividido por 2).
+  -- 25_000_000 / 115200 = 217,0 -> erro de 0,16%, dentro da
+  -- tolerancia de ~2% de um UART 8N1.
+  constant CLKS_PER_BIT : natural := 217;
+
+  -- clock do processador: CLOCK_50 / 2
+  signal clk_cpu : std_logic := '0';
+
+  signal reset      : std_logic;
+  signal pc_debug   : std_logic_vector(31 downto 0);
+  signal inst_debug : std_logic_vector(31 downto 0);
+  signal except_sig : std_logic;
+
+  signal uart_tx : std_logic;
+  signal uart_rx : std_logic;
+
+  signal mostrado : std_logic_vector(23 downto 0);
+
+  -- divisor so para o LED de "vivo"
+  signal heartbeat : unsigned(24 downto 0) := (others => '0');
+
+  -- converte 4 bits no padrao de 7 segmentos (ativo em baixo)
+  function hex7seg(v : std_logic_vector(3 downto 0))
+      return std_logic_vector is
+  begin
+    case v is
+      when x"0" => return "1000000";
+      when x"1" => return "1111001";
+      when x"2" => return "0100100";
+      when x"3" => return "0110000";
+      when x"4" => return "0011001";
+      when x"5" => return "0010010";
+      when x"6" => return "0000010";
+      when x"7" => return "1111000";
+      when x"8" => return "0000000";
+      when x"9" => return "0010000";
+      when x"A" => return "0001000";
+      when x"B" => return "0000011";
+      when x"C" => return "1000110";
+      when x"D" => return "0100001";
+      when x"E" => return "0000110";
+      when others => return "0001110";   -- F
+    end case;
+  end function;
+
+begin
+
+  -----------------------------------------------
+  -- divisor de clock: 50 MHz -> 25 MHz
+  -----------------------------------------------
+
+  -- Um unico flip-flop que alterna a cada borda de subida. O
+  -- mips.sdc declara clk_cpu como clock derivado
+  -- (create_generated_clock -divide_by 2), para o Timing Analyzer
+  -- analisar o dominio do processador com o periodo correto.
+  process (CLOCK_50)
+  begin
+    if rising_edge(CLOCK_50) then
+      clk_cpu <= not clk_cpu;
+    end if;
+  end process;
+
+  -- os botoes da DE0-CV sao ativos em baixo
+  reset <= not KEY(0);
+
+  -----------------------------------------------
+  -- serial
+  -----------------------------------------------
+
+  -- GPIO_0(0) e saida; os demais ficam em alta impedancia para nao
+  -- conflitar com nada ligado ao conector
+  GPIO_0(0)            <= uart_tx;
+  GPIO_0(35 downto 2)  <= (others => 'Z');
+  GPIO_0(1)            <= 'Z';          -- entrada
+  uart_rx              <= GPIO_0(1);
+
+  -----------------------------------------------
+  -- o processador
+  -----------------------------------------------
+
+  SOC : mips_soc
+    generic map (CLKS_PER_BIT => CLKS_PER_BIT)
+    port map (
+      clk         => clk_cpu,
+      reset       => reset,
+      uart_rx_pin => uart_rx,
+      uart_tx_pin => uart_tx,
+      except      => except_sig,
+      pc_debug    => pc_debug,
+      inst_debug  => inst_debug
+    );
+
+  -----------------------------------------------
+  -- displays
+  -----------------------------------------------
+
+  -- SW(9) escolhe: '0' mostra o PC, '1' mostra a instrucao
+  mostrado <= pc_debug(23 downto 0) when SW(9) = '0' else
+              inst_debug(23 downto 0);
+
+  HEX0 <= hex7seg(mostrado( 3 downto  0));
+  HEX1 <= hex7seg(mostrado( 7 downto  4));
+  HEX2 <= hex7seg(mostrado(11 downto  8));
+  HEX3 <= hex7seg(mostrado(15 downto 12));
+  HEX4 <= hex7seg(mostrado(19 downto 16));
+  HEX5 <= hex7seg(mostrado(23 downto 20));
+
+  -----------------------------------------------
+  -- LEDs
+  -----------------------------------------------
+
+  process (CLOCK_50)
+  begin
+    if rising_edge(CLOCK_50) then
+      heartbeat <= heartbeat + 1;
+    end if;
+  end process;
+
+  LEDR(0)          <= heartbeat(24);     -- pisca: a placa esta viva
+  LEDR(1)          <= uart_tx;           -- atividade na serial
+  LEDR(2)          <= uart_rx;
+  LEDR(3)          <= except_sig;        -- instrucao desconhecida
+  LEDR(7 downto 4) <= pc_debug(5 downto 2);
+  LEDR(8)          <= SW(9);             -- o que esta nos displays
+  LEDR(9)          <= not KEY(0);        -- reset acionado
+
+end architecture RTL;

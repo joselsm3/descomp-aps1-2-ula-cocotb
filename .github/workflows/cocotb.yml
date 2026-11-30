@@ -7,6 +7,8 @@ on:
       - .github/workflows/cocotb.yml
       - src/**
       - test/**
+      - tools/**
+      - programs/**
 
 jobs:
   cocotb:
@@ -20,6 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Montador
+            target: asm
           - name: ULA
             target: ula
           - name: ROM
@@ -33,3 +37,28 @@ jobs:
 
     - name: Run test (${{ matrix.name }})
       run: make -C /var/www/test/ ${{ matrix.target }}
+
+  # src/mips_rom_init.vhd e gerado por tools/asm.py mas fica versionado,
+  # porque o Quartus precisa dele para compilar. Este job garante que o
+  # arquivo versionado continua batendo com o .asm de origem -- ou seja,
+  # que ninguem editou o VHDL gerado a mao nem esqueceu de regerar.
+  rom-drift:
+    name: ROM gerada esta sincronizada com o .asm
+    runs-on: ubuntu-latest
+    container:
+      image: rafaelcorsi/pl-descomp-cocotb:latest
+      options: -v ${{ github.workspace }}:/var/www
+
+    steps:
+    - name: Check out the repo
+      uses: actions/checkout@v3
+
+    - name: Regerar e comparar
+      run: |
+        cd /var/www
+        make -C test rom-gen
+        if ! git diff --exit-code -- src/mips_rom_init.vhd; then
+          echo "::error::src/mips_rom_init.vhd esta dessincronizado do .asm."
+          echo "Rode 'make -C test rom-gen' e commite o resultado."
+          exit 1
+        fi

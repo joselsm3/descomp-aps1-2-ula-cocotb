@@ -50,3 +50,10 @@ test/sim_build/
 test/__pycache__/
 test/results.xml
 test/*.vcd
+.pytest_cache/
+tools/__pycache__/
+
+# saidas do montador (.hex/.mif/.lst). O pacote VHDL gerado
+# (src/mips_rom_init.vhd) NAO entra aqui: ele e versionado, porque o
+# Quartus precisa dele para compilar.
+build/
