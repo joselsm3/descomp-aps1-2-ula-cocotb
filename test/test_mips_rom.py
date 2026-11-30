@@ -7,9 +7,10 @@ Makefile). Assim trocar o programa da ROM nao quebra este teste, e o
 teste continua provando o que importa -- que o que esta na ROM e
 exatamente o que o montador produziu.
 
-O programa padrao e programs/genius.asm, a aplicacao do conceito A+,
-porque e ela que vai para a FPGA. Para testar outro, passe
-ROM_PROGRAM na Makefile.
+Qual .asm e esse vem da variavel de ambiente ROM_PROGRAM_NAME, que o
+alvo 'rom' da Makefile define a partir do seu ROM_PROGRAM -- entao o
+nome do programa existe em UM lugar so. O default abaixo serve apenas
+para quem rodar o teste na mao.
 """
 
 import os
@@ -25,7 +26,7 @@ sys.path.insert(0, str(RAIZ / "tools"))
 from asm import assemble  # noqa: E402
 
 # o mesmo default da Makefile
-PROGRAMA_PADRAO = "genius.asm"
+PROGRAMA_PADRAO = "snake.asm"
 
 
 def programa_esperado() -> list[int]:

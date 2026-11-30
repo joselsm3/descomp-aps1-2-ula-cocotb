@@ -129,7 +129,23 @@ use ieee.std_logic_1164.all;
 entity mips_soc is
   generic (
     CLKS_PER_BIT    : natural := 434;     -- 50 MHz / 115200 bps
-    DEBOUNCE_CYCLES : natural := 250000   -- 10 ms a 25 MHz
+    DEBOUNCE_CYCLES : natural := 250000;  -- 10 ms a 25 MHz
+
+    -- Geometria do VGA, repassada ao mips_vga. Os padroes sao o padrao
+    -- VESA de 640x480 @ 60 Hz e sao os que valem na FPGA.
+    --
+    -- Estao aqui para a SIMULACAO poder encolher a tela. O teste do
+    -- jogo (test_snake.py) espera a flag de quadro a cada passo, e um
+    -- quadro real sao 420.000 ciclos: vinte passos levariam 8,4
+    -- milhoes de ciclos. Com 80 x 54 o mesmo teste roda em segundos.
+    H_VISIBLE : natural := 640;
+    H_FRONT   : natural := 16;
+    H_SYNC    : natural := 96;
+    H_BACK    : natural := 48;
+    V_VISIBLE : natural := 480;
+    V_FRONT   : natural := 10;
+    V_SYNC    : natural := 2;
+    V_BACK    : natural := 33
   );
   port (
     clk   : in  std_logic;
@@ -220,6 +236,16 @@ architecture estrutural of mips_soc is
   end component;
 
   component mips_vga is
+    generic (
+      H_VISIBLE : natural;
+      H_FRONT   : natural;
+      H_SYNC    : natural;
+      H_BACK    : natural;
+      V_VISIBLE : natural;
+      V_FRONT   : natural;
+      V_SYNC    : natural;
+      V_BACK    : natural
+    );
     port (
       clk       : in  std_logic;
       reset     : in  std_logic;
@@ -448,6 +474,16 @@ begin
   -----------------------------------------------
 
   VIDEO : mips_vga
+    generic map (
+      H_VISIBLE => H_VISIBLE,
+      H_FRONT   => H_FRONT,
+      H_SYNC    => H_SYNC,
+      H_BACK    => H_BACK,
+      V_VISIBLE => V_VISIBLE,
+      V_FRONT   => V_FRONT,
+      V_SYNC    => V_SYNC,
+      V_BACK    => V_BACK
+    )
     port map (
       clk       => clk,
       reset     => reset,

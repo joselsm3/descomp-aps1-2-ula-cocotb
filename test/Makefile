@@ -4,6 +4,7 @@
 # Uso:
 #   make tests        roda TODOS os testes (e o que o CI roda)
 #   make ula          so a ULA
+#   make tabela       gera docs/tabela_de_controle.md e testa o decoder
 #   make rom          so a ROM
 #   make ram          so a RAM
 #   make cpu          so o core do processador (um teste por instrucao)
@@ -14,6 +15,7 @@
 #   make periph       botoes + timer + LFSR
 #   make soc          so o SoC completo com todos os perifericos
 #   make soc_perif    SoC rodando o programa que testa cada periferico
+#   make snake        o JOGO do conceito A+ rodando no processador
 #   make asm          so o montador (Python puro, sem simulador)
 #   make rom-gen      regera src/mips_rom_init.vhd a partir do .asm padrao
 #   make clean        limpa artefatos de simulacao
@@ -108,7 +110,9 @@ SOC_SOURCES := $(CPU_SOURCES) \
 # removia 663 registradores, e o relatorio de area ficava sem sentido
 # (210 ALMs, 0 DSP, 0 bits de memoria). Com a aplicacao real na ROM os
 # numeros do README passam a descrever o circuito que de fato existe.
-ROM_PROGRAM ?= $(PROGS)/genius.asm
+#
+# O programa padrao e o snake.asm, a aplicacao do conceito A+.
+ROM_PROGRAM ?= $(PROGS)/snake.asm
 
 # -------------------------------------------------------------------------
 # Alvo padrao da inclusao do cocotb (sobrescrito por cada alvo real)
@@ -135,7 +139,7 @@ include $(shell cocotb-config --makefiles)/Makefile.sim
 # 'all: sim', e definir 'all' de novo aqui apenas acrescenta
 # pre-requisitos ao alvo existente -- o 'sim' dele continuaria rodando,
 # repetindo a ULA (TOPLEVEL padrao) no fim da suite.
-tests: asm ula rom ram cpu programa uart vga periph soc soc_perif
+tests: asm ula tabela rom ram cpu programa uart vga periph soc soc_perif snake
 	@echo ""
 	@echo "================================"
 	@echo " TODOS OS TESTES PASSARAM"
@@ -147,8 +151,14 @@ ula:
 	            SIM_BUILD=sim_build/ula \
 	            VHDL_SOURCES="$(ULA_SOURCES)"
 
+# ROM_PROGRAM_NAME vai no AMBIENTE porque test_mips_rom.py monta o
+# MESMO .asm que gerou o pacote da ROM para comparar com o hardware.
+# Sem isso o teste usa o proprio default e trocar ROM_PROGRAM aqui o
+# quebra -- foi o que aconteceu ao mudar o programa padrao de
+# genius.asm para snake.asm. Derivando do ROM_PROGRAM, o nome do
+# programa existe em UM lugar so.
 rom: rom-gen
-	$(MAKE) sim TOPLEVEL=mips_rom \
+	ROM_PROGRAM_NAME=$(notdir $(ROM_PROGRAM)) $(MAKE) sim TOPLEVEL=mips_rom \
 	            MODULE=test_mips_rom \
 	            SIM_BUILD=sim_build/rom \
 	            VHDL_SOURCES="$(ROM_SOURCES)"
@@ -258,6 +268,39 @@ soc_perif:
 	$(PYTHON) $(TOOLS)/asm.py $(PERIF_ASM) --vhdl $(PERIF_PKG)
 	$(MAKE) sim TOPLEVEL=mips_soc 	            MODULE=test_soc_perif 	            SIM_BUILD=sim_build/soc_perif 	            SIM_ARGS="-gCLKS_PER_BIT=8 -gDEBOUNCE_CYCLES=4" 	            VHDL_SOURCES="$(CPU_SOURCES) 	                          $(UART_SOURCES) 	                          $(VGA_SOURCES) 	                          $(PERIPH_SOURCES) 	                          $(PERIF_PKG) 	                          $(SRC)/mips_rom.vhd 	                          $(SRC)/mips_ram.vhd 	                          $(SRC)/mips_soc.vhd"
 
+# O JOGO do conceito A+ rodando no processador (ver test_snake.py).
+#
+# Dois encurtamentos, e so dois:
+#
+#   - a geometria do VGA, por generic do mips_soc: 80 x 54 em vez de
+#     800 x 525, porque o laco do jogo espera a flag de quadro a cada
+#     passo e um quadro real sao 420.000 ciclos de simulacao;
+#   - as constantes de velocidade do jogo, pelo --equ do montador, que
+#     sobrescreve o .equ do fonte: o periodo real do timer e de
+#     3.125.000 ciclos (8 passos por segundo).
+#
+# O PROGRAMA e o mesmo bit a bit tirando esses numeros -- nao existe
+# uma versao "de teste" do snake.asm. A logica verificada (movimento,
+# crescimento, colisao, pontuacao) nao depende de nenhum deles.
+SNAKE_ASM ?= $(PROGS)/snake.asm
+SNAKE_PKG := ../build/mips_rom_init_snake.vhd
+
+TELA_SIM := -gH_VISIBLE=64 -gH_FRONT=4 -gH_SYNC=8 -gH_BACK=4             -gV_VISIBLE=48 -gV_FRONT=2 -gV_SYNC=2 -gV_BACK=2
+
+snake:
+	mkdir -p ../build
+	$(PYTHON) $(TOOLS)/asm.py $(SNAKE_ASM) 	    --equ VEL_INICIAL=200 --equ VEL_PASSO=20 --equ VEL_MINIMA=100 	    --vhdl $(SNAKE_PKG)
+	$(MAKE) sim TOPLEVEL=mips_soc 	            MODULE=test_snake 	            SIM_BUILD=sim_build/snake 	            SIM_ARGS="-gCLKS_PER_BIT=8 -gDEBOUNCE_CYCLES=4 $(TELA_SIM)" 	            VHDL_SOURCES="$(CPU_SOURCES) 	                          $(UART_SOURCES) 	                          $(VGA_SOURCES) 	                          $(PERIPH_SOURCES) 	                          $(SNAKE_PKG) 	                          $(SRC)/mips_rom.vhd 	                          $(SRC)/mips_ram.vhd 	                          $(SRC)/mips_soc.vhd"
+
+# Tabela de sinais de controle por instrucao.
+#
+# GERA docs/tabela_de_controle.md lendo os sinais do decoder para cada
+# uma das 48 instrucoes, e ao mesmo tempo testa os casos que separam
+# instrucoes vizinhas. A tabela do README nunca pode discordar do
+# hardware porque ela E a leitura do hardware.
+tabela:
+	$(MAKE) sim TOPLEVEL=mips_decoder 	            MODULE=test_decoder_tabela 	            SIM_BUILD=sim_build/tabela 	            VHDL_SOURCES="$(SRC)/mips_decoder.vhd"
+
 # Testes do montador: Python puro, nao precisam de simulador
 asm:
 	cd .. && $(PYTHON) -m pytest test/test_asm.py test/test_projeto.py -q
@@ -271,5 +314,5 @@ rom-gen:
 clean::
 	rm -rf sim_build __pycache__ results.xml *.vcd
 
-.PHONY: tests ula rom ram cpu programa uart vga vga_tela periph botoes timer lfsr soc soc_perif asm rom-gen
+.PHONY: tests ula tabela rom ram cpu programa uart vga vga_tela periph botoes timer lfsr soc soc_perif snake asm rom-gen
 

@@ -2,9 +2,18 @@
 
 Processador MIPS de 32 bits, single-cycle, implementado em VHDL e
 sintetizado para a placa **Terasic DE0-CV** (Cyclone V `5CEBA4F23C7`,
-Quartus Prime Lite 25.1). Inclui periférico UART memory-mapped e uma
-aplicação interativa (jogo da memória) executada pelo próprio
-processador.
+Quartus Prime Lite 25.1).
+
+O sistema completo tem **48 instruções**, **seis periféricos
+memory-mapped** — controlador de vídeo VGA 640x480 em modo tile, UART,
+botões com debounce, timer programável, gerador pseudoaleatório e
+displays de 7 segmentos — e duas aplicações interativas executadas pelo
+próprio processador: um **jogo Snake** na saída VGA e um jogo da
+memória pela serial.
+
+Tudo é verificado por **237 testes automatizados** em cocotb + GHDL,
+incluindo um teste por instrução e o jogo inteiro rodando em simulação
+com entrada de botões simulada.
 
 **Autor:** José Salas · Insper, 2026-2
 
@@ -12,16 +21,61 @@ processador.
 
 ## Sumário
 
+- [O jogo](#o-jogo)
 - [Como rodar os testes](#como-rodar-os-testes)
 - [Como gravar na FPGA](#como-gravar-na-fpga)
 - [Diagrama do processador](#diagrama-do-processador)
 - [Instruções implementadas](#instruções-implementadas)
 - [Mapa de memória](#mapa-de-memória)
+- [Os periféricos](#os-periféricos)
 - [Resultados de síntese](#resultados-de-síntese)
 - [Caminho crítico e Fmax](#caminho-crítico-e-fmax)
 - [Programas MIPS](#programas-mips)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Decisões de projeto](#decisões-de-projeto)
+- [Vídeo](#vídeo)
+
+Documento gerado à parte:
+[tabela de sinais de controle por instrução](docs/tabela_de_controle.md).
+
+---
+
+## O jogo
+
+**Snake**, escrito em assembly MIPS (`programs/snake.asm`, 388
+instruções) e executado pelo processador deste repositório. Não existe
+animação em hardware nem sequência pré-definida: o hardware oferece uma
+grade de tiles, quatro botões, um timer e um gerador aleatório, e todo o
+resto — movimento, crescimento, colisão, pontuação, game over,
+reinício — é código rodando no MIPS.
+
+```
+┌────────────────────────────────────────┐   40 x 30 tiles de 16x16 px
+│████████████████████████████████████████│   na saída VGA 640x480
+│█                                      █│
+│█         ▓                            █│   ▓  cabeça
+│█         ▒▒▒▒                         █│   ▒  corpo
+│█                      ●               █│   ●  comida
+│█                                      █│   █  parede
+│████████████████████████████████████████│
+└────────────────────────────────────────┘        HEX: 0 0 7
+```
+
+| Controle | Função |
+|---|---|
+| `KEY3` `KEY0` | esquerda, direita |
+| `KEY2` `KEY1` | cima, baixo |
+| `SW(9)` | reset do hardware |
+| `SW(8) = 0` | displays mostram a **pontuação** (deixe assim para jogar) |
+| `HEX5–0` | pontuação em decimal |
+
+Comer acelera o jogo. Bater na parede ou no próprio corpo deixa a
+moldura vermelha; qualquer botão começa outra partida — e esse reinício
+é **lógica do programa lendo os botões**, não um pulso de reset.
+
+A sequência de comidas é diferente a cada partida: o programa conta
+ciclos enquanto espera a primeira apertada e usa a contagem como
+semente do LFSR.
 
 ---
 
@@ -44,12 +98,17 @@ Alvos individuais:
 ```bash
 ./run_tests.sh asm        # montador + consistência do projeto (Python puro)
 ./run_tests.sh ula        # ULA
+./run_tests.sh tabela     # gera a tabela de controle e testa o decoder
 ./run_tests.sh rom        # memória de instruções
 ./run_tests.sh ram        # memória de dados e byte enables
 ./run_tests.sh cpu        # core: UM TESTE POR INSTRUÇÃO
 ./run_tests.sh programa   # processador completo com programa real
 ./run_tests.sh uart       # periférico UART
-./run_tests.sh soc        # SoC completo: decodificador de endereços
+./run_tests.sh vga        # VGA: temporização real + conteúdo da tela
+./run_tests.sh periph     # botões, timer e LFSR
+./run_tests.sh soc        # SoC: decodificador de endereços (UART)
+./run_tests.sh soc_perif  # SoC: TODOS os periféricos, pelo barramento
+./run_tests.sh snake      # O JOGO rodando no processador
 ```
 
 ### Cobertura
@@ -58,13 +117,25 @@ Alvos individuais:
 |---|---:|---|
 | `asm` | 85 | codificação de cada instrução, diretivas, erros, consistência `.qsf`/Makefile |
 | `ula` | 14 | operações, flags, shifts, comparações |
+| `tabela` | 4 | gera a tabela de controle lendo o decoder; casos que separam instruções vizinhas |
 | `rom` | 2 | ROM confere com o `.asm` que a gerou |
 | `ram` | 2 | leitura/escrita, byte enables |
 | `cpu` | 64 | **uma instrução por teste**, nos casos de borda |
 | `programa` | 2 | Fibonacci real, estado final verificado |
 | `uart` | 12 | protocolo 8N1 decodificado bit a bit, loopback, overrun |
+| `vga` | 3 | linha de 800 ciclos, quadro de 525 linhas, polaridade — na **geometria real** |
+| `vga_tela` | 9 | tiles, paleta, cor de fundo, flag de quadro, `ENABLE` |
+| `botoes` | 8 | sincronização, debounce, quique curto rejeitado |
+| `timer` | 10 | contagem, flag pegajosa, clear, reprogramação |
+| `lfsr` | 7 | sequência conferida contra o polinômio, estado zero, avanço na leitura |
 | `soc` | 3 | decodificador de endereços, RAM vs periférico |
-| **Total** | **184** | |
+| `soc_perif` | 3 | **todos** os periféricos acessados por `lw`/`sw` reais |
+| `snake` | 9 | **o jogo**: arena, movimento, botões, colisão, comer, reinício |
+| **Total** | **237** | |
+
+A suíte inteira leva cerca de **5 minutos**, dominada pelo teste de
+temporização do VGA (um quadro real são 420.000 ciclos) e pelo teste do
+jogo.
 
 ---
 
@@ -75,11 +146,17 @@ Alvos individuais:
 A ROM é gerada a partir de um arquivo `.asm` versionado:
 
 ```bash
-python tools/asm.py programs/genius.asm --vhdl src/mips_rom_init.vhd
+python tools/asm.py programs/snake.asm --vhdl src/mips_rom_init.vhd
 ```
 
-O padrão é `programs/genius.asm` (o jogo do conceito A+). Veja
-[Programas MIPS](#programas-mips) para as outras opções.
+O padrão é `programs/snake.asm` — o jogo do conceito A+, e o que está
+versionado em `src/mips_rom_init.vhd`. Veja
+[Programas MIPS](#programas-mips) para as outras opções, em especial
+`vga_teste.asm`, que vale rodar primeiro.
+
+> O programa na ROM **muda os números de síntese**. A ROM é um array
+> constante e o Quartus propaga constantes através dela; veja
+> [Por que o programa na ROM afeta os números](#por-que-o-programa-na-rom-afeta-os-números).
 
 ### 2. Compilar
 
@@ -91,10 +168,50 @@ quartus_sh --flow compile mips
 Gera `quartus/mips.sof`, que se grava pelo Programmer do Quartus
 (modo JTAG).
 
-### 3. Ligar a serial
+### 3. Ligar o monitor
 
-A DE0-CV **não tem conversor USB-serial embutido**, então é preciso um
-módulo externo (FTDI, CP2102 ou similar), obrigatoriamente de **3,3 V**:
+Um cabo **VGA** no conector DB15 da placa. O modo é 640x480 @ 59,5 Hz,
+que qualquer monitor VGA aceita (veja
+[Por que 25 MHz e não 25,175](#decisões-de-projeto)).
+
+Nada mais é necessário: o jogo usa só o monitor, os botões e os
+displays da própria placa.
+
+### 4. Jogar
+
+1. **`SW(9)`** para cima e para baixo — isso é o reset.
+2. **`SW(8)` em `0`** — os displays mostram a pontuação.
+3. Aperte qualquer **`KEY`** para começar. A arena aparece.
+4. `KEY3`/`KEY0` viram para esquerda/direita, `KEY2`/`KEY1` para
+   cima/baixo.
+
+### Controles da placa
+
+| Pino | Função |
+|---|---|
+| `SW(9)` | **reset** (ativo em alto) |
+| `SW(8)` | displays: `0` = pontuação, `1` = depuração |
+| `SW(0)` | com `SW(8)=1`: `0` mostra o PC, `1` a instrução |
+| `KEY3` `KEY2` `KEY1` `KEY0` | esquerda, cima, baixo, direita |
+| `HEX5–0` | pontuação, PC ou instrução |
+| `VGA` | imagem do jogo |
+| `LEDR(0)` | pisca ≈1 Hz: a placa está viva |
+| `LEDR(1)`, `LEDR(2)` | atividade em TX e RX da serial |
+| `LEDR(3)` | **instrução desconhecida** (`except`) |
+| `LEDR(7..4)` | estado dos botões **já filtrado pelo debounce** |
+| `LEDR(8)` | o que está nos displays |
+| `LEDR(9)` | reset acionado |
+
+`LEDR(7..4)` mostra o sinal depois do filtro de debounce, e não o pino
+cru: se o LED não acende, o processador também não viu a apertada. É o
+primeiro lugar para olhar se um botão parecer não funcionar.
+
+### A serial, se você quiser o outro jogo
+
+`genius.asm` (jogo da memória pela serial) continua funcionando. A
+DE0-CV **não tem conversor USB-serial embutido**, então é preciso um
+módulo externo (FTDI, CP2102 ou similar), obrigatoriamente de
+**3,3 V**:
 
 | Placa | Módulo |
 |---|---|
@@ -104,24 +221,7 @@ módulo externo (FTDI, CP2102 ou similar), obrigatoriamente de **3,3 V**:
 
 > ⚠️ Um módulo de 5 V danifica o pino da FPGA. Confirme que é 3,3 V.
 
-### 4. Abrir o terminal
-
-**115200 bps, 8N1**, sem controle de fluxo (PuTTY, minicom, `screen
-/dev/ttyUSB0 115200`).
-
-Aperte **KEY(0)** (reset) e o programa começa.
-
-### Controles da placa
-
-| Pino | Função |
-|---|---|
-| `KEY(0)` | reset (ativo em baixo) |
-| `SW(9)` | displays mostram o PC (`0`) ou a instrução (`1`) |
-| `HEX0–5` | PC ou instrução, em hexadecimal |
-| `LEDR(0)` | pisca ≈1 Hz: a placa está viva |
-| `LEDR(1)`, `LEDR(2)` | atividade em TX e RX |
-| `LEDR(3)` | **instrução desconhecida** (`except`) |
-| `LEDR(7..4)` | `PC(5..2)` |
+Terminal a **115200 bps, 8N1**, sem controle de fluxo.
 
 ---
 
@@ -131,33 +231,84 @@ Aperte **KEY(0)** (reset) e o programa começa.
 
 ```mermaid
 flowchart TB
-    subgraph TOP["top_de0cv (toplevel da FPGA)"]
+    subgraph TOP["top_de0cv — toplevel da FPGA"]
         CLK["CLOCK_50<br/>50 MHz"]
-        KEY["KEY(0)<br/>reset"]
-        HEXD["HEX0-5<br/>LEDR"]
+        DIV["÷2<br/>clk 25 MHz"]
+        SWK["SW(9) reset<br/>SW(8) display"]
+        KEYP["KEY3..KEY0"]
+        HEXD["HEX5..HEX0<br/>LEDR"]
+        VGAP["VGA_HS/VS<br/>VGA_R/G/B"]
         GPIO["GPIO_0(0..1)<br/>serial 3,3 V"]
     end
 
     subgraph SOC["mips_soc"]
         CPU["mips_cpu<br/><i>o processador</i>"]
         ROM["mips_rom<br/>1024 x 32<br/><i>instruções</i>"]
-        DEC{"decodificador<br/>de endereços<br/>d_addr(28)"}
+        DEC{"decodificador<br/>de endereços<br/>d_addr(28)<br/>d_addr(26..24)"}
         RAM["mips_ram<br/>1024 x 32<br/>byte enables"]
-        UART["mips_uart<br/>DATA / STATUS / CONTROL"]
+        UART["mips_uart<br/>0x1000_0000"]
+        VGA["mips_vga<br/>0x1100_0000 regs<br/>0x1200_0000 tiles"]
+        BTN["periph_buttons<br/>0x1300_0000"]
+        TMR["periph_timer<br/>0x1400_0000"]
+        LFSR["periph_lfsr<br/>0x1500_0000"]
+        HEXR["periph_hex<br/>0x1600_0000"]
     end
 
-    CLK --> CPU
-    KEY --> CPU
+    CLK --> DIV
+    DIV -->|"25 MHz — UM domínio só"| CPU
+    DIV --> VGA
+    SWK --> CPU
     CPU -->|"i_addr"| ROM
     ROM -->|"i_data"| CPU
     CPU -->|"d_addr, d_wdata<br/>d_we(3..0), d_re"| DEC
-    DEC -->|"= 0 : RAM"| RAM
-    DEC -->|"= 1 : periférico"| UART
+    DEC --> RAM & UART & VGA & BTN & TMR & LFSR & HEXR
     RAM -->|"d_rdata"| CPU
     UART -->|"d_rdata"| CPU
+    VGA -->|"d_rdata"| CPU
+    BTN -->|"d_rdata"| CPU
+    TMR -->|"d_rdata"| CPU
+    LFSR -->|"d_rdata"| CPU
+    HEXR -->|"d_rdata"| CPU
+    KEYP --> BTN
+    VGA --> VGAP
+    HEXR --> HEXD
     UART <--> GPIO
     CPU -->|"pc, inst, except"| HEXD
 ```
+
+O ponto que mais define este projeto está no diagrama: **existe um
+único domínio de clock**. `CLOCK_50` é dividido por 2 e os mesmos
+25 MHz alimentam o processador e o VGA — veja
+[Um clock só para tudo](#um-clock-só-para-tudo).
+
+### O controlador de vídeo
+
+```mermaid
+flowchart LR
+    subgraph VGA["mips_vga"]
+        SYNC["vga_sync<br/>contadores 800 x 525<br/>hsync, vsync, px, py"]
+        IDX["índice do tile<br/>py(9..4) * 40<br/>+ px(9..4)"]
+        TRAM[("RAM de tiles<br/>2048 x 4 bits<br/><i>dual-port, 1 clock</i>")]
+        PAL["paleta<br/>16 cores<br/>4+4+4 bits"]
+        DLY["atraso de<br/>1 ciclo"]
+        BLK{"visível<br/>e enable?"}
+        REGS["STATUS / CONTROL<br/>flag de quadro"]
+    end
+
+    CPUW["CPU: sw em<br/>0x1200_0000 + 4i"] -->|"porta A: escrita"| TRAM
+    SYNC --> IDX -->|"porta B: leitura"| TRAM
+    TRAM -->|"código de cor"| PAL --> BLK
+    SYNC -->|"hsync, vsync, visible"| DLY --> BLK
+    BLK -->|"RGB, ou preto"| PINS["VGA_R/G/B<br/>VGA_HS/VS"]
+    SYNC -->|"frame_tick"| REGS
+    REGS -->|"lw"| CPUR["CPU"]
+```
+
+A RAM de tiles é **escrita pela CPU e lida pela varredura no mesmo
+clock**, o que elimina qualquer cruzamento de domínio. A leitura é
+registrada (um M10K não tem porta de leitura combinacional), e é por
+isso que hsync/vsync/visible passam pelo atraso de um ciclo: sem ele a
+imagem sairia deslocada um pixel em relação ao sincronismo.
 
 ### Datapath do core
 
@@ -248,8 +399,19 @@ flowchart TB
 
 ## Instruções implementadas
 
-**58 instruções**, cobrindo os conceitos C a B+ da rubrica. Cada uma
+**48 instruções**, cobrindo os conceitos C a B+ da rubrica. Cada uma
 tem teste automatizado em `test/test_mips_cpu.py`.
+
+> A tabela completa **opcode/funct → sinais de controle** está em
+> [`docs/tabela_de_controle.md`](docs/tabela_de_controle.md). Ela é
+> **gerada** por `test/test_decoder_tabela.py`, que lê os 20 sinais do
+> `mips_decoder` para cada instrução — então não pode discordar do
+> hardware. Regerar: `./run_tests.sh tabela`.
+>
+> Foi essa geração que pegou um erro deste README: a contagem estava
+> escrita como "58 instruções" e "conceito B — 7", quando são 48 e 8.
+> Contar uma lista dessas a mão erra; contar o que o montador conhece,
+> não.
 
 ### Conceito C — base de 32 bits (28)
 
@@ -281,7 +443,7 @@ Pontos de atenção tratados e testados:
   palavra sem read-modify-write;
 - testados em **todos os offsets** (4 para byte, 2 para halfword).
 
-### Conceito B — controle e deslocamentos variáveis (7)
+### Conceito B — controle e deslocamentos variáveis (8)
 
 `sllv` `srlv` `srav` `bltz` `bgez` `blez` `bgtz` `jalr`
 
@@ -321,16 +483,14 @@ ler a própria ROM com `lw`.
 
 | Faixa | Dispositivo | Tamanho |
 |---|---|---|
-| `0x0000_0000` – `0x0000_0FFF` | RAM | 4 KB (1024 × 32) |
+| `0x0000_0000` – `0x0000_0FFF` | RAM de dados | 4 KB (1024 × 32) |
 | `0x1000_0000` – `0x1000_000F` | UART | 3 registradores |
-
-### Registradores da UART
-
-| Endereço | Nome | Acesso | Descrição |
-|---|---|---|---|
-| `0x1000_0000` | `DATA` | R/W | **escrita:** envia o byte<br/>**leitura:** byte recebido (e o **consome**) |
-| `0x1000_0004` | `STATUS` | R | bit 0 `TX_READY`<br/>bit 1 `RX_VALID`<br/>bit 2 `RX_OVERRUN` |
-| `0x1000_0008` | `CONTROL` | W | bit 0 = `1` limpa o overrun |
+| `0x1100_0000` – `0x1100_000F` | VGA — registradores | 2 registradores |
+| `0x1200_0000` – `0x1200_12BF` | VGA — RAM de tiles | 1200 tiles, 1 palavra cada |
+| `0x1300_0000` – `0x1300_000F` | Botões | 1 registrador |
+| `0x1400_0000` – `0x1400_000F` | Timer | 4 registradores |
+| `0x1500_0000` – `0x1500_000F` | LFSR | 1 registrador |
+| `0x1600_0000` – `0x1600_000F` | Displays de 7 segmentos | 1 registrador |
 
 ### Espaço de instruções (`i_addr`)
 
@@ -340,66 +500,288 @@ ler a própria ROM com `lw`.
 
 ### Como o decodificador funciona
 
-A seleção usa **um único bit**, `d_addr(28)`:
+São **dois níveis**, e os dois olham apenas **bits do endereço** —
+nenhuma comparação de faixa completa:
 
 ```
-d_addr(28) = 0  ->  RAM
-d_addr(28) = 1  ->  UART
+d_addr(28) = 0   ->  RAM de dados
+d_addr(28) = 1   ->  periférico, escolhido por d_addr(26 downto 24):
+
+                     0 -> UART         4 -> TIMER
+                     1 -> VGA regs     5 -> LFSR
+                     2 -> VGA tiles    6 -> DISPLAYS
+                     3 -> BOTÕES       7 -> (livre)
 ```
 
-Usar um bit alto em vez de comparar a faixa completa deixa o
-decodificador praticamente sem custo em lógica e fora do caminho
-crítico. A contrapartida é que as faixas ficam **espelhadas**
-(`0x1800_0004` bate no mesmo registrador que `0x1000_0004`). Para um
-sistema deste tamanho isso é aceitável; o mapa acima define os
-endereços canônicos, que são os que os programas usam.
+Decodificar por bits deixa o decodificador praticamente sem custo em
+lógica e **fora do caminho crítico** — o que importa num processador
+que já está limitado pelo caminho `ULA → RAM` (veja
+[Caminho crítico](#caminho-crítico-e-fmax)).
+
+A contrapartida é que as faixas ficam **espelhadas**: `0x1800_0004`
+bate no mesmo registrador que `0x1000_0004`, porque os bits 27 e 29–31
+são ignorados. Para um sistema deste tamanho isso é aceitável; a tabela
+acima define os endereços canônicos, que são os que os programas usam.
+
+Cada periférico recebe só `d_addr(3 downto 0)` — o offset do
+registrador dentro dele. A exceção é a RAM de tiles, que precisa de 11
+bits para endereçar 1200 posições e recebe `d_addr(12 downto 2)`.
+
+### O teste que prova isso
+
+`test_soc_perif.py` roda `programs/perif_test.asm` no SoC completo. O
+programa escreve em **todos** os periféricos no offset `0x20` — que é
+exatamente o endereço que ele usa como sentinela na RAM — e depois lê
+tudo de volta, relatando o resultado pela serial, byte a byte, para o
+teste decodificar.
+
+Isso pega o que os testes de bloco **não podem** pegar: eles acionam
+cada periférico com `sel` já no valor certo, então um bit trocado em
+`d_addr(26 downto 24)` mandaria o acesso para o periférico vizinho e
+todos continuariam passando.
+
+---
+
+## Os periféricos
+
+Seis periféricos memory-mapped. Todos têm testes de bloco próprios
+(acionados pelo cocotb direto nos pinos) **e** são exercitados pelo
+processador em `test_soc_perif.py`.
+
+### VGA — controlador de vídeo em modo tile
+
+`src/vga_sync.vhd` + `src/mips_vga.vhd`
+
+640x480 @ 60 Hz, grade de **40 × 30 tiles de 16 × 16 pixels**. Cada
+posição da grade guarda um código de 4 bits que escolhe uma cor numa
+paleta fixa. Pintar um bloco custa **um `sw`**.
+
+| Endereço | Nome | Acesso | Descrição |
+|---|---|---|---|
+| `0x1100_0000` | `STATUS` | R | bit 0 `VBLANK` (nível)<br/>bit 1 `FRAME` (flag pegajosa, sobe a cada quadro) |
+| `0x1100_0004` | `CONTROL` | R/W | bit 0 `ENABLE`<br/>bit 1 = `1` limpa `FRAME`<br/>bits 7..4 cor de fundo |
+| `0x1200_0000 + 4·(y·40+x)` | tile | **W** | código de cor nos bits 3..0 |
+
+**Por que modo tile e não framebuffer.** Um framebuffer de 640x480 com
+4 bits por pixel pediria 1.228.800 bits — cabe nos 3.153.920 do chip,
+mas consumiria 120 dos 308 blocos M10K e, pior, o programa precisaria
+de 256 `sw` para pintar um quadrado de 16x16. Em modo tile a tela
+inteira são 1200 × 4 = 4800 bits, menos de um bloco, e o jogo escreve
+uma palavra por bloco. Para um Snake, onde tudo acontece numa grade, a
+RAM de tiles **é** o tabuleiro.
+
+**A flag `FRAME` é pegajosa de propósito.** A 25 MHz cabem ~420.000
+instruções em cada quadro de 16,8 ms. Se a flag fosse um pulso de um
+ciclo, o programa teria 40 ns para vê-la e perderia praticamente todos
+os quadros. Sendo pegajosa, o quadro fica guardado até ser
+reconhecido — e quando o `set` e o `clear` caem no mesmo ciclo, **o
+`set` vence**: repetir um reconhecimento é melhor que perder um quadro
+em silêncio.
+
+**A RAM de tiles é write-only pela CPU.** Não é preguiça: uma porta de
+leitura do lado da CPU teria que entregar o dado no mesmo ciclo do
+endereço, caindo no mesmo caminho de meio período que hoje limita o
+Fmax. Sendo só de escrita, a escrita acontece na borda de subida e tem
+o período inteiro. O Snake mantém o tabuleiro na RAM de dados e usa a
+RAM de tiles apenas como saída de vídeo.
+
+### Botões — `KEY3..KEY0` com debounce
+
+`src/periph_buttons.vhd`
+
+| Endereço | Nome | Acesso | Descrição |
+|---|---|---|---|
+| `0x1300_0000` | `BUTTONS` | R | bits 3..0 = `KEY3..KEY0`, `1` = pressionado |
+
+Os botões da DE0-CV são **ativos em baixo**; a inversão é feita aqui,
+uma vez, para o assembly ler a lógica natural.
+
+Dois cuidados, os dois necessários:
+
+- **sincronização de dois estágios.** O pino não tem relação de fase
+  com o clock; amostrá-lo direto pode deixar a saída metaestável, e
+  dois registradores diferentes lerem valores diferentes do mesmo
+  botão. É o mesmo cuidado que `uart_rx.vhd` toma com o pino da serial;
+- **debounce por estabilidade**, 10 ms (250.000 ciclos). Um botão
+  mecânico quica por alguns milissegundos; sem o filtro, uma apertada
+  viraria várias e a cobra giraria sozinha. O nível só é aceito depois
+  de ficar inalterado pela janela inteira, e **qualquer** oscilação
+  zera a contagem — então um trem de quiques nunca passa.
+
+A janela é um `generic`: a simulação a encurta para 8 ciclos, porque o
+teste aperta os botões dezenas de vezes.
+
+### Timer programável
+
+`src/periph_timer.vhd`
+
+| Endereço | Nome | Acesso | Descrição |
+|---|---|---|---|
+| `0x1400_0000` | `PERIOD` | R/W | período em ciclos; **0 desliga** |
+| `0x1400_0004` | `STATUS` | R | bit 0 `EXPIRED` (flag pegajosa) |
+| `0x1400_0008` | `CONTROL` | W | bit 0 = `1` limpa `EXPIRED` |
+| `0x1400_000C` | `COUNT` | R | contador atual |
+
+**Por que existem dois temporizadores no sistema.** O VGA já dá uma
+base de tempo (a flag de quadro, 59,5 Hz), mas ela é *fixa*. Com o
+timer o período é um número que o programa escreve, então a velocidade
+do jogo é um parâmetro — e é assim que o Snake acelera quando a cobra
+cresce. Os dois se complementam: **o timer decide quando o jogo avança
+um passo, a flag de quadro decide quando é seguro desenhar.**
+
+Escrever `PERIOD` reinicia a contagem. Sem isso, baixar o período com o
+contador já além do novo valor faria o timer estourar imediatamente e
+só voltar ao normal depois de uma volta completa de 32 bits — 171
+segundos a 25 MHz.
+
+### LFSR — gerador pseudoaleatório
+
+`src/periph_lfsr.vhd`
+
+| Endereço | Nome | Acesso | Descrição |
+|---|---|---|---|
+| `0x1500_0000` | `VALUE` | R | valor atual; **ler avança** o gerador |
+| | | W | carrega uma semente (zero é substituído por 1) |
+
+Taps **32, 22, 2, 1** — o polinômio primitivo
+`x³² + x²² + x² + x + 1`. "Primitivo" é a propriedade que garante o
+período máximo de 2³² − 1; um conjunto de taps escolhido a esmo
+normalmente dá vários ciclos curtos e o gerador fica preso num deles.
+Custa quatro XORs e 32 flip-flops.
+
+**O estado zero é absorvente**: se os 32 bits forem zero, a
+realimentação também dá zero e o registrador fica preso para sempre. Daí
+o valor inicial `0x0000_0001` e a substituição de zero na semente. O
+sintoma desse bug, no jogo, seria a comida nascendo sempre no mesmo
+lugar.
+
+`test_lfsr.py` reimplementa o LFSR em Python e compara **valor por
+valor**: é a única forma de garantir que os taps estão certos, porque
+taps errados também produzem números que *parecem* aleatórios.
+
+### Displays de 7 segmentos
+
+`src/periph_hex.vhd`
+
+| Endereço | Nome | Acesso | Descrição |
+|---|---|---|---|
+| `0x1600_0000` | `VALUE` | R/W | 24 bits em 6 dígitos hexadecimais |
+
+Só um registrador: a conversão de 4 bits para segmentos fica no
+`top_de0cv`, que é quem conhece os pinos e a polaridade dos displays.
+
+A pontuação é convertida para **decimal no software** (`snake.asm`,
+rotina `bcd_inc`): cada nibble guarda um dígito de 0 a 9 e somar um
+ponto é incrementar com propagação. São poucas instruções, e evitam pôr
+no hardware um conversor binário-para-decimal (double-dabble), que seria
+bem mais lógica sem nenhum conceito novo. O hardware oferece o
+mecanismo, o software decide a política.
+
+### UART
+
+`src/uart_tx.vhd` + `src/uart_rx.vhd` + `src/mips_uart.vhd`
+
+| Endereço | Nome | Acesso | Descrição |
+|---|---|---|---|
+| `0x1000_0000` | `DATA` | R/W | **escrita:** envia o byte<br/>**leitura:** byte recebido (e o **consome**) |
+| `0x1000_0004` | `STATUS` | R | bit 0 `TX_READY`<br/>bit 1 `RX_VALID`<br/>bit 2 `RX_OVERRUN` |
+| `0x1000_0008` | `CONTROL` | W | bit 0 = `1` limpa o overrun |
+
+115200 bps, 8N1. O receptor passa o pino por dois flip-flops antes de
+usá-lo e amostra no **centro** de cada bit, o ponto mais tolerante à
+diferença entre os clocks do transmissor e do receptor.
 
 ---
 
 ## Resultados de síntese
 
-> Números extraídos de `quartus/mips.fit.rpt` (Fitter) e
+> Números extraídos de `quartus/mips.fit.summary` (Fitter) e
 > `quartus/mips.sta.rpt` (Timing Analyzer), compilação completa do
-> `top_de0cv` com `programs/genius.asm` na ROM.
+> `top_de0cv` com **`programs/snake.asm`** na ROM — a aplicação que de
+> fato é gravada.
 
-### Area e memoria
+### Área e memória
 
-| Recurso | Usado | Disponivel | % |
+| Recurso | Usado | Disponível | % |
 |---|---:|---:|---:|
-| **Logica (ALMs)** | **1.567** | 18.480 | **8 %** |
-| Registradores | 1.224 | - | - |
-| **Memoria de bloco** | **32.768 bits** | 3.153.920 | **1 %** |
-| Blocos M10K | 4 | 308 | 1 % |
+| **Lógica (ALMs)** | **1.883** | 18.480 | **10 %** |
+| Registradores | 1.514 | — | — |
+| **Memória de bloco** | **40.960 bits** | 3.153.920 | **1 %** |
+| Blocos M10K | 5 | 308 | **2 %** |
 | **Blocos DSP** | **6** | 66 | **9 %** |
-| Pinos de I/O | 103 | 224 | 46 % |
-| PLLs | 0 | 4 | 0 % |
+| Pinos de I/O | 117 | 224 | 52 % |
+| PLLs | **0** | 4 | 0 % |
 
-Distribuicao das ALMs pela hierarquia:
+### Para onde foi a memória
 
-| Modulo | ALMs |
+| Bloco | Bits | M10K |
+|---|---:|---:|
+| RAM de dados (1024 × 32) | 32.768 | 4 |
+| **RAM de tiles do VGA (2048 × 4)** | **8.192** | **1** |
+| **Total** | **40.960** | **5** |
+
+A RAM de tiles **foi inferida como memória de bloco**, não em LUTs — é
+o que se queria, e o motivo de a leitura ser registrada e de a porta da
+CPU ser só de escrita.
+
+A **ROM não usa M10K**: ela é combinacional (leitura sem clock, para o
+fetch acontecer no mesmo ciclo), e um bloco de memória não suporta isso.
+Fica em lógica, e é parte considerável das ALMs do `mips_cpu`.
+
+O **banco de registradores também fica em lógica**: duas portas de
+leitura assíncronas não são mapeáveis em M10K. São 1024 flip-flops mais
+os multiplexadores de leitura — e são as 698 ALMs mais caras do
+projeto.
+
+Os **6 blocos DSP** são o multiplicador 32×32 → 64 de `mult`/`multu`.
+
+**Nenhuma PLL.** O VGA costuma precisar de uma para sintetizar o pixel
+clock de 25,175 MHz; aqui não, porque o processador já roda a 25 MHz e
+os dois compartilham o clock. Veja
+[Um clock só para tudo](#um-clock-só-para-tudo).
+
+### Distribuição das ALMs pela hierarquia
+
+| Módulo | ALMs |
 |---|---:|
-| `top_de0cv` (total) | 1.566,5 |
-| `mips_soc` | 1.520,4 |
-| `mips_cpu` | 1.321,6 |
-| UART + decodificador + glue das memorias | ~199 |
-| displays, LEDs, divisor de clock | ~46 |
+| `top_de0cv` (total) | **1.882,5** |
+| ├ `mips_soc` | 1.833,3 |
+| │ ├ `mips_cpu` | 1.257,2 |
+| │ │ ├ `mips_reg_file` | **699,5** |
+| │ │ ├ `ULA` principal (shifter 70,7 + somador 60,6 + flags) | 213,5 |
+| │ │ ├ `mips_hilo` | 85,7 |
+| │ │ ├ `mux` de escrita do banco | 79,1 |
+| │ │ ├ `mips_decoder` | 32,0 |
+| │ │ ├ `mips_load_extend` | 31,1 |
+| │ │ └ demais (ULAs de PC+4 e branch, muxes, PC, store align) | ~104 |
+| │ ├ **`mips_rom`** (combinacional, em lógica) | **274,5** |
+| │ ├ `periph_timer` | 65,2 |
+| │ ├ `periph_buttons` | 55,5 |
+| │ ├ `mips_uart` (rx 23,3 + tx 19,3) | 47,7 |
+| │ ├ **`mips_vga`** (inclui `vga_sync`, 16,3) | **38,2** |
+| │ ├ `periph_lfsr` | 22,9 |
+| │ ├ `periph_hex` | 7,7 |
+| │ ├ `mips_ram` | **0** (inteira em M10K) |
+| │ └ decodificador de endereços + mux de leitura | ~64 |
+| └ displays, LEDs, divisor de clock | 49,2 |
 
-Onde os recursos foram:
+Três coisas que esta tabela mostra:
 
-- **os 4 blocos M10K (32.768 bits)** sao a memoria de dados:
-  1024 x 32 bits. Ela so passou a usar memoria dedicada depois de duas
-  correcoes (leitura na borda de descida e remocao do reset de
-  conteudo) - ver [Decisoes de projeto](#decisoes-de-projeto);
-- **os 6 blocos DSP** sao o multiplicador 32x32 -> 64 de
-  `mult`/`multu`;
-- **a ROM nao usa M10K**: ela e combinacional (leitura sem clock, para
-  o fetch acontecer no mesmo ciclo), e um bloco de memoria nao suporta
-  isso. Fica em logica, e e parte consideravel das ALMs do `mips_cpu`;
-- **o banco de registradores tambem fica em logica**: duas portas de
-  leitura assincronas nao sao mapeaveis em M10K. Sao 1024 flip-flops
-  mais os multiplexadores de leitura.
+1. **O banco de registradores é o módulo mais caro do projeto** — 700
+   ALMs, 37 % do total. São 1024 flip-flops mais dois multiplexadores
+   de leitura de 32 para 1, de 32 bits cada. Duas portas de leitura
+   assíncronas não são mapeáveis em M10K;
+2. **o controlador de vídeo inteiro custa 38 ALMs**, 2 % do projeto. O
+   custo do VGA está na memória de tiles (1 bloco M10K), não em
+   lógica — que é exatamente o objetivo do modo tile. Os periféricos de
+   apoio somam mais que ele porque são contadores largos: 32 bits no
+   timer, quatro de 18 bits no debounce dos botões;
+3. **a ROM custa 274 ALMs** com este programa. Era 77 com o
+   `vga_teste.asm`, de 110 palavras. A ROM é combinacional e fica em
+   lógica, então seu tamanho acompanha o número de constantes distintas
+   do programa — veja a seção abaixo.
 
-### Como reproduzir estes numeros
+### Como reproduzir estes números
 
 ```bash
 cd quartus
@@ -410,26 +792,41 @@ Depois abra, nesta ordem:
 
 | Arquivo | O que ler |
 |---|---|
-| `quartus/mips.fit.summary` | ALMs, registradores, memoria de bloco, DSP, pinos |
-| `quartus/mips.fit.rpt` | secao *Compilation Hierarchy*, para a divisao por modulo |
-| `quartus/mips.sta.summary` | slack de setup e de hold por dominio de clock |
-| `quartus/mips.sta.rpt` | secao *Slow 1100mV 85C Model Fmax Summary* |
+| `quartus/mips.fit.summary` | ALMs, registradores, memória de bloco, DSP, pinos |
+| `quartus/mips.fit.rpt` | seção *Compilation Hierarchy*, para a divisão por módulo |
+| `quartus/mips.sta.summary` | slack de setup e de hold por domínio de clock |
+| `quartus/mips.sta.rpt` | seção *Slow 1100mV 85C Model Fmax Summary* |
 
-Na GUI: **Tools -> Timing Analyzer**, depois *Reports -> Slack ->
-Setup* e *Reports -> Datasheet -> Fmax Summary*.
+Para o caminho crítico detalhado existe um script pronto:
+
+```bash
+cd quartus
+quartus_sta -t path.tcl      # imprime os 4 piores caminhos
+```
+
+Na GUI: **Tools → Timing Analyzer**, depois *Reports → Slack → Setup* e
+*Reports → Datasheet → Fmax Summary*.
 
 ### Por que o programa na ROM afeta os números
 
 A ROM é um **array constante** em VHDL, e o Quartus faz propagação de
-constantes *através* dela. Com um programa trivial na ROM, a síntese
-provava que a UART nunca recebe escrita e que `except` é sempre `'0'`,
-removia **663 registradores** e reportava 210 ALMs, 0 DSP e 0 bits de
+constantes *através* dela. Com um programa trivial na ROM ele provava
+que a UART nunca recebe escrita e que `except` é sempre `'0'`, removia
+**663 registradores** e reportava 210 ALMs, 0 DSP e 0 bits de
 memória — números que não descrevem o processador, e sim o que sobrou
 dele para aquele programa específico.
 
-Por isso a ROM do projeto Quartus carrega a **aplicação real**
-(`genius.asm`). Os números acima descrevem o circuito que de fato é
-gravado na placa.
+Dá para ver o efeito na própria evolução deste projeto:
+
+| ROM | ALMs | Fmax `CLK_CPU` | Slack |
+|---|---:|---:|---:|
+| `vga_teste.asm` (110 palavras) | 1.696 | 28,29 MHz | +2,328 ns |
+| **`snake.asm` (388 palavras)** | **1.883** | **26,82 MHz** | **+1,360 ns** |
+
+O programa maior usa mais constantes distintas, então a ROM
+combinacional fica maior e mais lenta — e ela está **dentro** do
+caminho crítico (`PC → ROM → banco → ULA → RAM`). Por isso os números
+da tabela de área acima são os do `snake.asm`: é o que vai para a placa.
 
 ---
 
@@ -437,24 +834,28 @@ gravado na placa.
 
 ### Fmax medido
 
-| Dominio | Fmax | Periodo | Rodando a | Slack de setup |
+| Domínio | Fmax | Período | Rodando a | Slack de setup |
 |---|---:|---:|---:|---:|
-| **`CLK_CPU`** (processador) | **28,99 MHz** | 34,5 ns | **25 MHz** | **+2,755 ns** |
-| `CLOCK_50` (divisor de clock) | 323,21 MHz | 3,1 ns | 50 MHz | +15,599 ns |
+| **`CLK_CPU`** (processador + VGA) | **26,82 MHz** | 37,3 ns | **25 MHz** | **+1,360 ns** |
+| `CLOCK_50` (divisor de clock) | 334,90 MHz | 3,0 ns | 50 MHz | +13,598 ns |
 
-Modelo *Slow 1100mV 85C*, o pior caso: chip lento, quente, tensao
-baixa. **TNS = 0,000** - nenhum caminho violado. Hold tambem fecha
-(+0,283 ns).
+Modelo *Slow 1100mV 85C* — o pior caso: chip lento, quente, tensão
+baixa. **TNS = 0,000**: nenhum caminho violado. Hold também fecha
+(+0,456 ns), e a largura mínima de pulso também (+9,066 ns).
 
-### O pior caminho critico
+Note que **só existem dois domínios**, e o segundo é apenas o flip-flop
+do divisor. O processador e o controlador de vídeo estão no mesmo
+`CLK_CPU`.
+
+### O pior caminho crítico
 
 ```
-de     mips_cpu|mips_pc_reg|pc_int[8]                      (registrador do PC)
-ate    mips_ram|altsyncram|ram_block1a0~portb_address_reg  (endereco de leitura do M10K)
+de     mips_cpu|mips_pc_reg|pc_int[2]                       (registrador do PC)
+até    mips_ram|altsyncram|ram_block1a0~portb_address_reg5  (endereço de leitura do M10K)
 
-atraso combinacional : ~17,2 ns
-niveis de logica     : 13
-slack                : +2,755 ns
+atraso de chegada    : 28,770 ns
+níveis de lógica     : 13
+slack                : +1,360 ns
 ```
 
 Em termos do datapath:
@@ -462,44 +863,52 @@ Em termos do datapath:
 ```
 PC -> ROM (combinacional) -> decoder + banco de registradores
    -> mux alu_src -> ULA (32 carries em cadeia) -> d_addr
-   -> registrador de endereco da porta de leitura da RAM
+   -> registrador de endereço da porta de leitura da RAM
 ```
 
-### Por que ESTE caminho limita a frequencia
+Os quatro piores caminhos do projeto são variações deste mesmo, com
+bits diferentes do PC na origem e bytes diferentes da RAM no destino
+(`quartus_sta -t path.tcl` lista todos).
 
-Dois fatores se somam, e os dois sao consequencia de decisoes de
-projeto explicitas.
+**O VGA não aparece aqui.** A RAM de tiles é escrita na borda de subida
+e tem o período inteiro; os contadores de varredura são somas de
+10 bits. O controlador de vídeo não chegou perto de ser o gargalo.
 
-**1. A ULA e um ripple-carry de 32 estagios.**
+### Por que ESTE caminho limita a frequência
 
-`ula_32bits` e uma cadeia de 32 celulas `ula_1bit`, cada uma com um
-full adder - a estrutura do APS1, mantida de proposito. O carry do bit
-0 precisa propagar ate o bit 31 antes de o resultado ser valido, e esse
+Três fatores se somam, e os três são consequência de decisões de
+projeto explícitas.
+
+**1. A ULA é um ripple-carry de 32 estágios.**
+
+`ula_32bits` é uma cadeia de 32 células `ula_1bit`, cada uma com um full
+adder — a estrutura do APS1, mantida de propósito. O carry do bit 0
+precisa propagar até o bit 31 antes de o resultado ser válido, e esse
 atraso cresce **linearmente** com a largura. Um somador usando a cadeia
-de carry dedicada do Cyclone V (ou um carry-lookahead) seria varias
-vezes mais rapido, mas descaracterizaria o trabalho estrutural do APS1.
+de carry dedicada do Cyclone V seria várias vezes mais rápido, mas
+descaracterizaria o trabalho estrutural do APS1.
 
-Agrava: num processador **single-cycle** esse somador esta no caminho de
-*toda* instrucao, e e atravessado em serie com a busca da instrucao, a
-leitura do banco e a escrita - tudo num unico ciclo. Nao existe
-pipeline para quebrar o caminho.
+Agrava: num processador **single-cycle** esse somador está no caminho de
+*toda* instrução, em série com a busca da instrução, a leitura do banco
+e a escrita — tudo num único ciclo. Não existe pipeline para quebrar o
+caminho.
 
-**2. O destino e capturado na borda de DESCIDA, entao o orcamento e
-meio periodo.**
+**2. A ROM é combinacional e está dentro do caminho.**
 
-A RAM le na borda de descida, o que e necessario para inferir M10K (ver
-[Decisoes de projeto](#decisoes-de-projeto)). Isso significa que o
-endereco produzido pela ULA precisa estar estavel **20 ns** depois da
-borda de subida, e nao 40 ns.
+O fetch tem que acontecer no mesmo ciclo, então a ROM lê sem clock — e
+um bloco M10K não tem porta de leitura combinacional. Ela vira lógica:
+274 ALMs e níveis compartilhados com o resto do caminho. É também por
+isso que **o programa carregado muda o Fmax**.
 
-E isso que fixa o Fmax: o caminho combinacional de ~17,2 ns tem que
-caber em METADE do periodo, logo
+**3. O destino é capturado na borda de DESCIDA, então o orçamento é
+meio período.**
 
-```
-periodo minimo ~ 2 x 17,2 ns ~ 34,5 ns  ->  Fmax ~ 29 MHz
-```
+A RAM de dados lê na borda de descida, o que é necessário para inferir
+M10K. Isso significa que o endereço produzido pela ULA precisa estar
+estável **20 ns** depois da borda de subida, e não 40 ns.
 
-que e exatamente o valor reportado.
+É isso que fixa o Fmax: o caminho combinacional tem que caber em METADE
+do período.
 
 ### Por que o processador roda a 25 MHz
 
@@ -511,15 +920,32 @@ Setup slack = -3,571 ns   (VIOLADO)
 TNS         = -829,294 ns
 ```
 
-**O circuito nao fechava timing.** Gravado assim, funcionaria de forma
-intermitente conforme temperatura e lote do chip - o tipo de falha que
-aparece na demonstracao e nao no laboratorio.
+**O circuito não fechava timing.** Gravado assim, funcionaria de forma
+intermitente conforme temperatura e lote do chip — o tipo de falha que
+aparece na demonstração e não no laboratório.
 
-A resposta certa, dado que a ULA estrutural deve ser preservada, e
+A resposta certa, dado que a ULA estrutural deve ser preservada, é
 **respeitar o Fmax medido**: `top_de0cv` divide `CLOCK_50` por 2 e o
-processador roda a 25 MHz, com 2,755 ns de folga sobre os 28,99 MHz
-medidos. A UART acompanha (`CLKS_PER_BIT` = 217 em vez de 434), entao a
+processador roda a 25 MHz, com folga positiva sobre os 26,82 MHz
+medidos. A UART acompanha (`CLKS_PER_BIT` = 217 em vez de 434), então a
 serial continua a 115200 bps reais.
+
+E, por sorte útil, 25 MHz **é** o pixel clock de 640x480 — o que
+transformou uma restrição de timing na simplificação central do projeto.
+Veja [Um clock só para tudo](#um-clock-só-para-tudo).
+
+### A margem é de 1,36 ns, e isso é apertado
+
+Vale ser honesto: 1,36 ns em 40 ns são **3,4 % de folga**. É slack
+positivo no pior corner (TNS zero, hold e pulso mínimo também
+fechando), então o projeto está fechado e funciona — mas a margem
+encolheu de 2,33 ns conforme o programa na ROM cresceu, porque a ROM
+combinacional está no caminho crítico.
+
+A consequência prática: **um programa muito maior pode não fechar
+timing**. Se isso acontecer, as saídas, em ordem de preferência, são
+dividir o clock por 3 (16,7 MHz — e aí o VGA precisaria de PLL própria)
+ou registrar a saída da ROM, o que quebraria o single-cycle.
 
 ### O caminho que foi eliminado
 
@@ -528,28 +954,29 @@ projeto:
 
 ```
 de     PC_REGISTER|pc_int[5]
-ate    mips_soc|sel_uart_reg
-atraso 16,989 ns  -  14 niveis  -  slack -3,571 ns
+até    mips_soc|sel_uart_reg
+atraso 16,989 ns  -  14 níveis  -  slack -3,571 ns
 ```
 
-`sel_uart_reg` registrava a selecao do mux de leitura na borda de
+`sel_uart_reg` registrava a seleção do mux de leitura na borda de
 descida, com a ideia de congelar a fonte enquanto a RAM entregava o
-dado. Era desnecessario: num single-cycle o endereco fica estavel desde
-que a ULA assenta ate o fim do ciclo. E, por ser capturado na borda de
-descida, tinha meio ciclo de orcamento para um caminho de 17 ns.
+dado. Era desnecessário: num single-cycle o endereço fica estável desde
+que a ULA assenta até o fim do ciclo. E, por ser capturado na borda de
+descida, tinha meio ciclo de orçamento para um caminho de 17 ns.
 
-Remove-lo tornou o mux combinacional e eliminou o caminho. O que sobrou
-- o endereco de leitura da RAM - e inerente a escolha de ler na borda
-de descida, e esta analisado acima.
+Removê-lo tornou o mux combinacional e eliminou o caminho — e foi o que
+permitiu, depois, acrescentar mais seis fontes a esse mesmo mux sem
+custo de timing.
 
-### Como melhorar (nao feito, e por que)
+### Como melhorar (não feito, e por quê)
 
-| Mudanca | Ganho esperado | Por que nao foi feita |
+| Mudança | Ganho esperado | Por que não foi feita |
 |---|---|---|
-| Somador com cadeia de carry dedicada (`+`) | Fmax varias vezes maior | Descaracterizaria a ULA estrutural do APS1, que e entregavel |
-| Pipeline de 5 estagios | Fmax muito maior | A rubrica pede **single-cycle** |
-| Somadores dedicados para PC+4 e branch | Pequeno: nao estao no caminho critico | Baixo retorno; cada instancia extra de ULA custa ~13 ALMs |
-| RAM com leitura registrada na subida | Dobraria o orcamento do caminho | `lw` passaria a custar 2 ciclos, quebrando o single-cycle |
+| Somador com cadeia de carry dedicada (`+`) | Fmax várias vezes maior | Descaracterizaria a ULA estrutural do APS1, que é entregável |
+| Pipeline de 5 estágios | Fmax muito maior | A rubrica pede **single-cycle** |
+| ROM em M10K com saída registrada | Tiraria 274 ALMs e vários níveis do caminho | O fetch passaria a custar 2 ciclos, quebrando o single-cycle |
+| Somadores dedicados para PC+4 e branch | Pequeno: não estão no caminho crítico | Baixo retorno |
+| RAM com leitura registrada na subida | Dobraria o orçamento do caminho | `lw` passaria a custar 2 ciclos |
 
 ---
 
@@ -560,8 +987,11 @@ montado por `tools/asm.py` (montador próprio, escrito em Python).
 
 | Programa | Palavras | O que faz |
 |---|---:|---|
-| `genius.asm` | 198 | **jogo da memória** (conceito A+), interativo pela serial |
-| `uart_echo.asm` | 94 | eco com conversão para maiúscula + tabuada (conceito A) |
+| **`snake.asm`** | **388** | **o jogo do conceito A+**, na saída VGA |
+| `vga_teste.asm` | 110 | validação do hardware na placa: moldura, paleta, botões |
+| `perif_test.asm` | 97 | exercita todos os periféricos e relata pela serial (usado por `test_soc_perif.py`) |
+| `genius.asm` | 198 | jogo da memória pela serial |
+| `uart_echo.asm` | 94 | eco com conversão para maiúscula + tabuada |
 | `uart_hello.asm` | 21 | envia `MIPS!` e grava na RAM — usado pelo teste do SoC |
 | `fibonacci.asm` | 38 | 12 números de Fibonacci + soma por função (`jal`/`jr`) |
 | `smoke.asm` | 4 | programa mínimo, usado para validar o montador |
@@ -574,12 +1004,12 @@ Suporta rótulos, as diretivas `.text` `.data` `.org` `.word` `.half`
 pseudo-instruções `nop` `li` `la` `move` `b` `beqz` `bnez`.
 
 ```bash
-python tools/asm.py programs/genius.asm -o build/genius
-#  -> build/genius.hex   uma palavra hex por linha
-#  -> build/genius.mif   Memory Initialization File do Quartus
-#  -> build/genius.lst   listagem endereço / código / fonte
+python tools/asm.py programs/snake.asm -o build/snake
+#  -> build/snake.hex   uma palavra hex por linha
+#  -> build/snake.mif   Memory Initialization File do Quartus
+#  -> build/snake.lst   listagem endereço / código / fonte
 
-python tools/asm.py programs/genius.asm --vhdl src/mips_rom_init.vhd
+python tools/asm.py programs/snake.asm --vhdl src/mips_rom_init.vhd
 #  -> pacote VHDL com o conteúdo da ROM
 ```
 
@@ -589,17 +1019,94 @@ Quartus, sem depender de caminho relativo nem do suporte a `textio` na
 síntese. O CI tem um job (`rom-drift`) que regenera o pacote e falha se
 o arquivo versionado divergir do `.asm`.
 
+#### `--equ`: sobrescrever constantes na montagem
+
+```bash
+python tools/asm.py programs/snake.asm --equ VEL_INICIAL=200 --vhdl ...
+```
+
+Um `--equ` da linha de comando **vence** o `.equ` do fonte. Existe por
+um motivo concreto: o laço do jogo espera o timer (3.125.000 ciclos) a
+cada passo, e simular isso levaria minutos por passo. O alvo `snake` da
+Makefile encurta as três constantes de velocidade, e a geometria do VGA
+por `generic` — então o **programa testado é o mesmo bit a bit**, sem
+uma versão "de teste" do jogo para manter em sincronia.
+
 ### O jogo (conceito A+)
 
-`genius.asm` mostra uma sequência crescente de letras `A`–`D` e pede
-que o jogador a repita. A sequência é **diferente a cada partida**: o
-programa conta ciclos enquanto espera a primeira tecla e usa essa
-contagem como semente de um gerador congruencial linear
+`snake.asm`, 388 instruções. Estruturas de dados na RAM de 4 KB:
+
+| Faixa | Conteúdo |
+|---|---|
+| `0x000`–`0x07F` | variáveis do jogo |
+| `0x080`–`0x87F` | corpo da cobra: fila circular de 512 posições, uma **palavra** por segmento, guardando o índice do tile |
+| `0x880`–`0xD2F` | grade de ocupação: 1200 **bytes**, um por tile |
+| `0xD30`–`0xFFC` | pilha, crescendo para baixo |
+
+Três decisões do programa que valem comentário:
+
+**A grade de ocupação é de bytes, e é aqui que `lb`/`sb` ganham o
+lugar.** Ela só guarda "tem corpo aqui ou não", então um byte basta —
+1200 bytes em vez de 4800. É o uso natural dos byte enables do conceito
+C+: um array de bytes indexado por um índice calculado. A alternativa
+seria varrer a fila do corpo a cada passo para detectar colisão, o que
+custaria até 512 iterações por passo contra **um `lbu`**.
+
+**Existe uma pilha de verdade.** As rotinas se chamam umas às outras
+(`passo` → `nova_comida` → `escreve_idx`), e `jal` sobrescreve `$ra`.
+Sem pilha, cada nível precisaria de um `$s` diferente para guardar o
+retorno, e acrescentar um nível quebraria o de cima. Com `$sp` em
+`0xFFC` e um push/pop de `$ra` nas rotinas que chamam outras, o
+aninhamento é livre.
+
+**A comida é sorteada por rejeição.** Não existe divisor em hardware, e
+o campo é 38 × 28 — nenhuma potência de 2. Em vez de "dobrar" o número
+sorteado (`x mod 38`, que daria viés para as posições baixas), o
+programa mascara os bits baixos e **descarta** o que cair fora do campo
+ou sobre a cobra, sorteando de novo. A distribuição fica uniforme. O
+laço tem limite de tentativas e cai numa varredura linear se esgotar,
+porque numa tela quase cheia o sorteio aleatório trava.
+
+E a semente: o LFSR nasce com valor fixo e a placa não tem relógio de
+tempo real, então toda partida teria a mesma sequência de comidas. A
+fonte de entropia usada é **o jogador** — o programa conta ciclos
+enquanto espera a primeira apertada. Ninguém aperta um botão no mesmo
+ciclo de 40 ns duas vezes.
+
+### Como o jogo é testado
+
+`test/test_snake.py` roda o SoC completo com `snake.asm` na ROM e
+**joga**: aciona os botões e observa o resultado.
+
+O VPI do GHDL não expõe arrays compostos, então a RAM de tiles não pode
+ser lida de fora. O teste então **espiona o barramento de dados**
+(`d_addr`, `d_wdata`, `d_we`) e reconstrói a tela em Python, como um
+analisador lógico faria. Isso é melhor que ler a memória, não pior: o
+caminho verificado passa pelo decodificador de endereços de verdade —
+uma escrita que fosse para o dispositivo errado não apareceria na tela
+reconstruída.
+
+Os nove testes: a arena é desenhada; a cobra anda sozinha um tile por
+passo; o rastro vira corpo e a cauda é removida; os botões mudam a
+direção; a inversão de 180° é recusada; bater na parede dá game over e
+o jogo para; um botão reinicia; e um teste que **dirige a cobra até a
+comida** decidindo a direção a cada passo pelo que vê na tela, e depois
+confere pontuação, comida nova e crescimento. Mais um que verifica que
+`except` nunca sobe.
+
+### O outro jogo
+
+`genius.asm` mostra uma sequência crescente de letras `A`–`D` pela
+serial e pede que o jogador a repita. A sequência é diferente a cada
+partida: o programa conta ciclos enquanto espera a primeira tecla e usa
+a contagem como semente de um gerador congruencial linear
 (`semente * 1103515245 + 12345`), implementado com `mult`/`mflo`.
 
 A letra sai dos **bits 17..16** da semente, não dos bits baixos: num
 LCG os bits menos significativos têm período curtíssimo (o bit 0
-alterna `0,1,0,1…`), o que tornaria a sequência previsível.
+alterna `0,1,0,1…`), o que tornaria a sequência previsível. É
+precisamente o problema que o periférico LFSR não tem, e foi o que
+motivou fazê-lo em hardware.
 
 ---
 
@@ -609,6 +1116,9 @@ alterna `0,1,0,1…`), o que tornaria a sequência previsível.
 aps1.2/
 ├── run_tests.sh / run_tests.ps1   entrada única para os testes (via Docker)
 ├── README.md
+│
+├── docs/
+│   └── tabela_de_controle.md      GERADO: opcode/funct -> sinais
 │
 ├── src/                           VHDL
 │   ├── ula_fullAdder.vhd          full adder de 1 bit
@@ -635,12 +1145,18 @@ aps1.2/
 │   ├── mips_rom_init.vhd          GERADO por tools/asm.py
 │   ├── mips_ram.vhd               memória de dados com byte enables
 │   │
+│   ├── vga_sync.vhd               varredura 640x480, hsync/vsync
+│   ├── mips_vga.vhd               VGA em modo tile, memory-mapped
+│   ├── periph_buttons.vhd         KEY3..KEY0 com debounce
+│   ├── periph_timer.vhd           timer programável
+│   ├── periph_lfsr.vhd            gerador pseudoaleatório
+│   ├── periph_hex.vhd             registrador dos displays
 │   ├── uart_tx.vhd                transmissor serial
 │   ├── uart_rx.vhd                receptor serial
-│   ├── mips_uart.vhd              periférico memory-mapped
+│   ├── mips_uart.vhd              UART memory-mapped
 │   │
 │   ├── mips_word_toplevel.vhd     core + memórias (usado em simulação)
-│   ├── mips_soc.vhd               core + memórias + UART + decodificador
+│   ├── mips_soc.vhd               SoC: core + memórias + 6 periféricos
 │   ├── top_de0cv.vhd              TOPLEVEL DA FPGA
 │   └── toplevel_ula.vhd           toplevel auxiliar (teste da ULA em SW/LEDR)
 │
@@ -650,16 +1166,27 @@ aps1.2/
 │   ├── test_asm.py                montador
 │   ├── test_projeto.py            consistência .qsf / Makefile / programas
 │   ├── test_ula.py
+│   ├── test_decoder_tabela.py     GERA a tabela de controle + testa o decoder
 │   ├── test_mips_rom.py
 │   ├── test_mips_ram.py
 │   ├── test_mips_cpu.py           UM TESTE POR INSTRUÇÃO
 │   ├── test_mips_programa.py      programa real no processador completo
 │   ├── test_uart.py               protocolo serial bit a bit
-│   └── test_mips_soc.py           decodificador de endereços
+│   ├── test_vga.py                temporização na geometria REAL
+│   ├── test_vga_tela.py           tiles e paleta, geometria reduzida
+│   ├── test_buttons.py            sincronização e debounce
+│   ├── test_timer.py
+│   ├── test_lfsr.py
+│   ├── test_mips_soc.py           decodificador de endereços (UART)
+│   ├── test_soc_perif.py          TODOS os periféricos, pelo barramento
+│   └── test_snake.py              O JOGO rodando no processador
 │
 ├── programs/                      assembly MIPS versionado
-│   ├── genius.asm                 jogo (conceito A+)
-│   ├── uart_echo.asm              eco + tabuada (conceito A)
+│   ├── snake.asm                  O JOGO (conceito A+)
+│   ├── vga_teste.asm              validação do hardware na placa
+│   ├── perif_test.asm             exercita todos os periféricos
+│   ├── genius.asm                 jogo da memória pela serial
+│   ├── uart_echo.asm              eco + tabuada
 │   ├── uart_hello.asm             usado pelo teste do SoC
 │   ├── fibonacci.asm              programa de verificação
 │   └── smoke.asm                  programa mínimo
@@ -668,13 +1195,134 @@ aps1.2/
 │   └── asm.py                     montador MIPS
 │
 └── quartus/
-    ├── mips.qpf / mips.qsf        projeto (103 pinos da DE0-CV)
-    └── mips.sdc                   restrições de tempo
+    ├── mips.qpf / mips.qsf        projeto (117 pinos da DE0-CV)
+    ├── mips.sdc                   restrições de tempo
+    └── path.tcl                   imprime os piores caminhos críticos
 ```
 
 ---
 
 ## Decisões de projeto
+
+### Um clock só para tudo
+
+**A decisão que mais simplificou o projeto.**
+
+O processador já rodava a 25 MHz por causa do Fmax medido. E 25 MHz é,
+a 0,7 % de distância, o pixel clock de 640x480 @ 60 Hz. Então o VGA usa
+**o mesmo clock do processador**.
+
+O que isso elimina:
+
+- **nenhuma PLL.** O caminho usual é sintetizar 25,175 MHz numa PLL; o
+  relatório de síntese mostra 0 de 4 PLLs usadas;
+- **nenhum cruzamento de domínio de clock.** A RAM de tiles é escrita
+  pela CPU e lida pela varredura no mesmo clock, então é um simple
+  dual-port comum — sem sincronizadores, sem FIFO, sem risco de
+  metaestabilidade e sem a classe de bug mais difícil de depurar num
+  projeto de FPGA;
+- **nenhuma restrição de tempo extra.** O `mips.sdc` declara um clock
+  derivado e acabou.
+
+O custo é a taxa de quadro: 59,52 Hz em vez de 60,00 Hz, porque
+25,000 MHz / (800 × 525) = 59,52. A especificação VESA admite bem mais
+que isso, e o circuito de deflexão do monitor se tranca na frequência
+que recebe. Em troca, o diagrama do sistema tem **um** domínio de clock.
+
+### A RAM de tiles é write-only pela CPU
+
+A CPU escreve, a varredura lê, e o processador **não consegue ler** a
+RAM de tiles.
+
+Não é limitação de preguiça. Uma porta de leitura do lado da CPU teria
+que entregar o dado no mesmo ciclo do endereço — caindo exatamente no
+caminho de meio período que hoje limita o Fmax (`ULA → endereço de
+leitura → banco`). Sendo só de escrita, a escrita acontece na borda de
+subida e tem o período inteiro, e a RAM de tiles fica **fora** do
+caminho crítico.
+
+A consequência para o software: o Snake mantém o tabuleiro na RAM de
+dados (a grade de ocupação de 1200 bytes) e usa a RAM de tiles apenas
+como saída de vídeo. O estado do jogo e a imagem do jogo são coisas
+separadas — o que, de todo modo, é a organização certa.
+
+### As flags de evento são pegajosas, e o `set` vence o `clear`
+
+Tanto a flag de quadro do VGA como a de estouro do timer são
+*pegajosas*: sobem no evento e ficam até o programa escrever o bit de
+clear.
+
+Se fossem pulsos de um ciclo, o programa teria 40 ns para vê-las e
+perderia praticamente todos os eventos — o laço de espera ficaria preso.
+
+E quando o evento e o clear caem no **mesmo ciclo**, o `set` vence. A
+escolha é deliberada: repetir um reconhecimento é inofensivo, perder um
+quadro ou uma marcação de tempo em silêncio não é.
+
+### Geometria e constantes de tempo são `generic` / `--equ`
+
+Dois mecanismos com o mesmo propósito: permitir que a **simulação**
+encurte o que é longo no hardware, sem manter uma segunda cópia do
+projeto.
+
+| O que | Mecanismo | Real | Simulação |
+|---|---|---:|---:|
+| geometria do VGA | `generic` de `vga_sync`, repassado por `mips_vga` e `mips_soc` | 800 × 525 | 80 × 54 |
+| janela do debounce | `generic` de `periph_buttons` | 250.000 | 8 |
+| `CLKS_PER_BIT` da UART | `generic` de `mips_uart` | 217 | 8 |
+| velocidade do jogo | `--equ` do montador | 3.125.000 | 200 |
+
+O número vem de medição: com a geometria real, cada teste que precisa
+saber em que pixel a varredura está gasta ~25 s de simulação só para
+chegar na borda de vsync que serve de âncora. A suíte do VGA levava
+**6m33s**; com a tela reduzida nos testes de conteúdo, leva **1m29s**.
+
+O que **não** foi parametrizado: nada da lógica. A geometria real
+continua verificada em `test_vga.py`, contando os 800 ciclos de linha e
+as 525 linhas de quadro; e o `snake.asm` testado é o mesmo bit a bit,
+tirando três constantes de velocidade.
+
+### A tabela de sinais de controle é gerada, não escrita
+
+[`docs/tabela_de_controle.md`](docs/tabela_de_controle.md) sai de
+`test_decoder_tabela.py`, que varre as 48 instruções (a lista vem das
+tabelas de codificação do próprio montador) e **lê** os 20 sinais do
+`mips_decoder`.
+
+Uma tabela de 48 linhas por 20 colunas escrita a mão tem duas
+garantias: vai ter erro de digitação, e vai envelhecer na primeira
+mudança do decoder. Gerada, ela não pode discordar do hardware.
+
+Isso já se pagou: a geração pegou dois erros de contagem **neste
+README** — "58 instruções" e "conceito B — 7", quando são 48 e 8.
+
+O mesmo arquivo também trava o montador e o decoder juntos: todo opcode
+que o montador monta tem que não levantar `except`, e um opcode fora da
+lista tem que levantar.
+
+### O programa relata pela serial o que o teste não consegue ver
+
+`perif_test.asm` escreve em cada periférico, lê de volta e manda um
+byte dizendo se bateu — maiúscula passou, minúscula falhou.
+
+A razão é a armadilha nº 3 da lista abaixo: o VPI do GHDL não expõe
+arrays compostos, então um teste não lê a RAM de dados nem a RAM de
+tiles de fora. Mas a UART é um pino: o teste decodifica a forma de onda
+bit a bit e vê exatamente o que o programa concluiu. **O processador
+vira a testemunha do próprio barramento** — e cada verificação passa
+pelo caminho completo CPU → decodificador → periférico → mux de
+leitura → banco.
+
+### O reset saiu do `KEY(0)`
+
+O jogo precisa dos quatro botões para as quatro direções, e `KEY(0)`
+era o reset. O reset foi para `SW(9)`, que por ser uma chave também
+serve como "segurar em reset" durante a gravação.
+
+A consequência importa para a rubrica: quem reinicia a partida depois de
+um game over é o **programa**, lendo os botões pelo periférico — não um
+pulso de reset do hardware. O processador nunca para de executar.
+
 
 ### O core não contém memórias
 
@@ -788,3 +1436,50 @@ testes.
 que todo `src/*.vhd` está no `.qsf`, que não há referências órfãs, que a
 ordem de dependência dos pacotes está correta e que todos os `.asm`
 montam.
+
+---
+
+## Vídeo
+
+**Link:** _(preencher)_
+
+---
+
+### Roteiro — conceito A (até 1 minuto)
+
+> Objetivo: mostrar o processador e os periféricos funcionando na placa.
+> Ritmo apertado; o cronômetro abaixo é para não estourar.
+
+| Tempo | O que mostrar | O que dizer |
+|---|---|---|
+| **0:00–0:08** | Rosto ou a placa na mesa, com o monitor ligado ao lado | "APS final de DESCOMP, José Salas. Um MIPS single-cycle de 32 bits em VHDL, rodando numa DE0-CV." |
+| **0:08–0:20** | Diagrama do SoC na tela (print do README) | "48 instruções, conceitos C a B+. Em volta do processador há seis periféricos mapeados em memória: VGA, UART, botões, timer, gerador aleatório e os displays. O decodificador de endereços escolhe pelo endereço, com dois níveis de bits." |
+| **0:20–0:32** | `vga_teste.asm` rodando: moldura, faixa de 16 cores | "Este é o controlador de vídeo: 640x480, grade de 40 por 30 tiles de 16 pixels. A moldura fechada prova o cálculo de endereço do tile; a faixa mostra as 16 cores da paleta. E tudo isso está sendo escrito pelo processador, um `sw` por bloco." |
+| **0:32–0:44** | Apertar KEY0..KEY3, um a um: blocos acendem na tela, LEDs acendem | "Os quatro botões, com sincronização e debounce em hardware. Os LEDs mostram o sinal já filtrado — se o LED acende, o processador viu a apertada." |
+| **0:44–0:52** | Apontar os displays contando quadros | "Os displays estão contando quadros de vídeo, lidos da flag de sincronismo vertical: eles só avançam porque a varredura está rodando de verdade." |
+| **0:52–1:00** | Terminal com `./run_tests.sh` passando (pode ser acelerado) | "224 testes automatizados em cocotb, incluindo a temporização de linha e de quadro medida na resolução real. Fecha timing a 25 MHz, com TNS zero." |
+
+**Checklist de gravação:** `SW(8)` em `0`; ROM com
+`vga_teste.asm`; monitor enquadrado junto com a placa para ficar claro
+que a imagem vem dela.
+
+---
+
+### Roteiro — conceito A+ (até 1 minuto)
+
+> Objetivo: deixar claro que o jogo **é** o programa executado pelo
+> MIPS, e não uma animação em hardware.
+
+| Tempo | O que mostrar | O que dizer |
+|---|---|---|
+| **0:00–0:07** | Placa + monitor com a arena do Snake | "Conceito A+: Snake, escrito em assembly MIPS e executado pelo processador do trabalho." |
+| **0:07–0:15** | Jogar: virar com os botões, comer uma comida, pontuação mudar no HEX | "Os botões controlam a cobra, a comida é sorteada pelo LFSR em hardware, e a pontuação sai nos displays em decimal." |
+| **0:15–0:30** | `snake.asm` aberto no editor, rolando pelas rotinas | "São 388 instruções. Nada disso é hardware: `jal` e `jr` para as rotinas de desenhar tile, ler input, mover e checar colisão; `lb` e `sb` para a grade de ocupação, que é um array de bytes; e uma pilha de verdade em `$sp`, porque as rotinas se aninham." |
+| **0:30–0:40** | Diagrama do mapa de memória | "O jogo fala com o hardware só por `lw` e `sw`. Escrever um tile é um `sw` em `0x1200_0000` mais o índice; ler os botões é um `lw` em `0x1300_0000`. Não existe instrução de I/O." |
+| **0:40–0:50** | Jogar até bater na parede: moldura fica vermelha; apertar um botão e reiniciar | "Colisão com a parede e com o próprio corpo, game over, e o reinício é o programa lendo o botão — não um reset. O processador não para de executar em nenhum momento." |
+| **0:50–1:00** | Terminal com `./run_tests.sh snake` passando | "E o jogo inteiro é testado em simulação: o teste aperta os botões, espiona o barramento para reconstruir a tela, e dirige a cobra até a comida decidindo a direção pelo que vê." |
+
+**Checklist de gravação:** `SW(8)` em `0` para a pontuação aparecer;
+começar com o reset para a semente do aleatório ser diferente; comer ao
+menos duas comidas antes de morrer, para a cobra ficar visivelmente
+maior e o jogo visivelmente mais rápido.

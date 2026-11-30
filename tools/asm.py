@@ -437,13 +437,21 @@ def instruction_size(mnemonic: str, ops: list[str],
 LABEL_RE = re.compile(r"^([A-Za-z_.][A-Za-z0-9_.$]*)\s*:")
 
 
-def first_pass(lines: list[str]):
+def first_pass(lines: list[str], overrides: dict[str, int] | None = None):
     """Calcula enderecos, coleta rotulos e emite a lista de itens.
 
     Retorna (itens_text, bytes_data, labels, equates).
+
+    'overrides' sobrescreve .equ do fonte (opcao --equ da linha de
+    comando). Serve para a SIMULACAO encurtar constantes de tempo sem
+    ter uma segunda copia do programa: o snake.asm tem um periodo de
+    timer de 3.125.000 ciclos, e simular um unico passo do jogo com
+    esse valor levaria minutos.
     """
     labels: dict[str, int] = {}
     equates: dict[str, int] = {}
+    forcados = {k.lower(): v for k, v in (overrides or {}).items()}
+    equates.update(forcados)
     items: list[Item] = []
     data = bytearray()
 
@@ -496,7 +504,11 @@ def first_pass(lines: list[str]):
             if mnemonic == ".equ":
                 if len(ops) != 2:
                     raise AsmError(".equ espera: .equ nome, valor")
-                equates[ops[0].lower()] = parse_int(ops[1], equates)
+                nome = ops[0].lower()
+                valor = parse_int(ops[1], equates)
+                # um --equ da linha de comando VENCE o .equ do fonte
+                if nome not in forcados:
+                    equates[nome] = valor
                 continue
             if mnemonic == ".org":
                 if len(ops) != 1:
@@ -774,9 +786,12 @@ class Program:
                 for i in range(0, len(padded), 4)]
 
 
-def assemble(source: str) -> Program:
-    """Monta o fonte e devolve um Program. Levanta AsmError em caso de erro."""
-    items, data, labels, equates = first_pass(source.splitlines())
+def assemble(source: str, overrides: dict[str, int] | None = None) -> Program:
+    """Monta o fonte e devolve um Program. Levanta AsmError em caso de erro.
+
+    'overrides' sobrescreve .equ do fonte; ver first_pass.
+    """
+    items, data, labels, equates = first_pass(source.splitlines(), overrides)
 
     if not items:
         return Program([], data, labels, [])
@@ -920,10 +935,27 @@ def main(argv=None) -> int:
                     help=f"profundidade da memoria (padrao {ROM_WORDS})")
     ap.add_argument("--vhdl", type=Path,
                     help="gera o pacote VHDL com o conteudo da ROM")
+    ap.add_argument("--equ", action="append", default=[], metavar="NOME=VALOR",
+                    help="sobrescreve um .equ do fonte; pode repetir. "
+                         "Usado pela simulacao para encurtar constantes "
+                         "de tempo (ex.: --equ VEL_INICIAL=200)")
     args = ap.parse_args(argv)
 
+    overrides: dict[str, int] = {}
+    for item in args.equ:
+        if "=" not in item:
+            print(f"--equ espera NOME=VALOR, recebido {item!r}",
+                  file=sys.stderr)
+            return 1
+        nome, _, valor = item.partition("=")
+        try:
+            overrides[nome.strip()] = int(valor.strip(), 0)
+        except ValueError:
+            print(f"--equ {nome}: valor invalido {valor!r}", file=sys.stderr)
+            return 1
+
     try:
-        prog = assemble(args.source.read_text())
+        prog = assemble(args.source.read_text(), overrides)
     except AsmError as exc:
         print(f"{args.source}: erro: {exc}", file=sys.stderr)
         return 1
