@@ -18,13 +18,30 @@
 -- =====================================================================
 --
 --   CLOCK_50    clock de 50 MHz da placa (dividido para 25 MHz)
---   KEY(0)      reset (os botoes da DE0-CV sao ATIVOS EM BAIXO)
---   SW(9)       escolhe o que aparece nos displays
---               '0' = PC, '1' = instrucao atual
+--   SW(9)       RESET (ativo em alto)
+--   SW(8)       escolhe o que aparece nos displays
+--               '0' = pontuacao do jogo, '1' = PC / instrucao
+--   SW(0)       com SW(8)='1': '0' mostra o PC, '1' a instrucao
+--   KEY3..KEY0  DIRECOES do jogo (ativos em baixo)
 --   LEDR        atividade e estado
---   HEX0..HEX5  PC ou instrucao, em hexadecimal
+--   HEX0..HEX5  pontuacao, PC ou instrucao, em hexadecimal
+--   VGA_HS/VS   sincronismo do monitor
+--   VGA_R/G/B   4 bits por cor
 --   GPIO_0(0)   UART TX  (sai da placa)
 --   GPIO_0(1)   UART RX  (entra na placa)
+--
+-- =====================================================================
+-- POR QUE O RESET SAIU DO KEY(0)
+-- =====================================================================
+--
+-- O jogo precisa dos QUATRO botoes para as quatro direcoes, e KEY(0)
+-- era o reset. O reset foi para SW(9), que e uma chave e portanto
+-- tambem serve como "segurar em reset" durante a gravacao.
+--
+-- Como os botoes agora sao entradas do jogo, quem reinicia a partida
+-- depois de um game over e o PROGRAMA, lendo os botoes pelo periferico
+-- -- nao o reset do hardware. Essa diferenca importa para a rubrica: o
+-- reinicio e logica rodando no MIPS, nao um pulso de reset.
 --
 -- A serial usa dois pinos do GPIO_0 porque a DE0-CV nao tem conversor
 -- USB-serial embutido. Ligue um modulo FTDI/CP2102 de 3,3 V:
@@ -95,6 +112,14 @@ entity top_de0cv is
     HEX3     : out std_logic_vector(6 downto 0);
     HEX4     : out std_logic_vector(6 downto 0);
     HEX5     : out std_logic_vector(6 downto 0);
+
+    -- VGA da DE0-CV: 4 bits por cor
+    VGA_HS : out std_logic;
+    VGA_VS : out std_logic;
+    VGA_R  : out std_logic_vector(3 downto 0);
+    VGA_G  : out std_logic_vector(3 downto 0);
+    VGA_B  : out std_logic_vector(3 downto 0);
+
     GPIO_0   : inout std_logic_vector(35 downto 0)
   );
 end entity top_de0cv;
@@ -104,15 +129,26 @@ end entity top_de0cv;
 architecture RTL of top_de0cv is
 
   component mips_soc is
-    generic (CLKS_PER_BIT : natural);
+    generic (
+      CLKS_PER_BIT    : natural;
+      DEBOUNCE_CYCLES : natural
+    );
     port (
       clk         : in  std_logic;
       reset       : in  std_logic;
       uart_rx_pin : in  std_logic;
       uart_tx_pin : out std_logic;
+      keys_n      : in  std_logic_vector(3 downto 0);
+      vga_hs      : out std_logic;
+      vga_vs      : out std_logic;
+      vga_r       : out std_logic_vector(3 downto 0);
+      vga_g       : out std_logic_vector(3 downto 0);
+      vga_b       : out std_logic_vector(3 downto 0);
+      hex_value   : out std_logic_vector(23 downto 0);
       except      : out std_logic;
       pc_debug    : out std_logic_vector(31 downto 0);
-      inst_debug  : out std_logic_vector(31 downto 0)
+      inst_debug  : out std_logic_vector(31 downto 0);
+      buttons     : out std_logic_vector(3 downto 0)
     );
   end component;
 
@@ -120,6 +156,10 @@ architecture RTL of top_de0cv is
   -- 25_000_000 / 115200 = 217,0 -> erro de 0,16%, dentro da
   -- tolerancia de ~2% de um UART 8N1.
   constant CLKS_PER_BIT : natural := 217;
+
+  -- 10 ms a 25 MHz: mais longo que o quique de um botao mecanico e bem
+  -- mais curto que a apertada mais rapida de um dedo
+  constant DEBOUNCE_CYCLES : natural := 250000;
 
   -- clock do processador: CLOCK_50 / 2
   signal clk_cpu : std_logic := '0';
@@ -132,7 +172,9 @@ architecture RTL of top_de0cv is
   signal uart_tx : std_logic;
   signal uart_rx : std_logic;
 
-  signal mostrado : std_logic_vector(23 downto 0);
+  signal mostrado  : std_logic_vector(23 downto 0);
+  signal hex_value : std_logic_vector(23 downto 0);
+  signal botoes    : std_logic_vector(3 downto 0);
 
   -- divisor so para o LED de "vivo"
   signal heartbeat : unsigned(24 downto 0) := (others => '0');
@@ -178,8 +220,9 @@ begin
     end if;
   end process;
 
-  -- os botoes da DE0-CV sao ativos em baixo
-  reset <= not KEY(0);
+  -- Reset em SW(9), ativo em alto. Os KEY ficam todos para o jogo
+  -- (ver o cabecalho).
+  reset <= SW(9);
 
   -----------------------------------------------
   -- serial
@@ -197,23 +240,36 @@ begin
   -----------------------------------------------
 
   SOC : mips_soc
-    generic map (CLKS_PER_BIT => CLKS_PER_BIT)
+    generic map (
+      CLKS_PER_BIT    => CLKS_PER_BIT,
+      DEBOUNCE_CYCLES => DEBOUNCE_CYCLES
+    )
     port map (
       clk         => clk_cpu,
       reset       => reset,
       uart_rx_pin => uart_rx,
       uart_tx_pin => uart_tx,
+      keys_n      => KEY,
+      vga_hs      => VGA_HS,
+      vga_vs      => VGA_VS,
+      vga_r       => VGA_R,
+      vga_g       => VGA_G,
+      vga_b       => VGA_B,
+      hex_value   => hex_value,
       except      => except_sig,
       pc_debug    => pc_debug,
-      inst_debug  => inst_debug
+      inst_debug  => inst_debug,
+      buttons     => botoes
     );
 
   -----------------------------------------------
   -- displays
   -----------------------------------------------
 
-  -- SW(9) escolhe: '0' mostra o PC, '1' mostra a instrucao
-  mostrado <= pc_debug(23 downto 0) when SW(9) = '0' else
+  -- SW(8) = '0': a PONTUACAO do jogo (o que interessa jogando)
+  -- SW(8) = '1': depuracao -- SW(0) escolhe PC ou instrucao
+  mostrado <= hex_value              when SW(8) = '0' else
+              pc_debug(23 downto 0)  when SW(0) = '0' else
               inst_debug(23 downto 0);
 
   HEX0 <= hex7seg(mostrado( 3 downto  0));
@@ -238,8 +294,10 @@ begin
   LEDR(1)          <= uart_tx;           -- atividade na serial
   LEDR(2)          <= uart_rx;
   LEDR(3)          <= except_sig;        -- instrucao desconhecida
-  LEDR(7 downto 4) <= pc_debug(5 downto 2);
-  LEDR(8)          <= SW(9);             -- o que esta nos displays
-  LEDR(9)          <= not KEY(0);        -- reset acionado
+  -- os botoes JA FILTRADOS pelo debounce: se o LED nao acende, o
+  -- processador tambem nao viu a apertada
+  LEDR(7 downto 4) <= botoes;
+  LEDR(8)          <= SW(8);             -- o que esta nos displays
+  LEDR(9)          <= reset;             -- reset acionado
 
 end architecture RTL;

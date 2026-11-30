@@ -9,7 +9,11 @@
 #   make cpu          so o core do processador (um teste por instrucao)
 #   make programa     so o teste do processador completo com programa real
 #   make uart         so o periferico UART (conceito A)
-#   make soc          so o SoC completo com UART e decodificador
+#   make vga          controlador de video: temporizacao real + conteudo
+#   make vga_tela     so o conteudo da tela (geometria reduzida, rapido)
+#   make periph       botoes + timer + LFSR
+#   make soc          so o SoC completo com todos os perifericos
+#   make soc_perif    SoC rodando o programa que testa cada periferico
 #   make asm          so o montador (Python puro, sem simulador)
 #   make rom-gen      regera src/mips_rom_init.vhd a partir do .asm padrao
 #   make clean        limpa artefatos de simulacao
@@ -77,7 +81,23 @@ CPU_SOURCES := $(ULA_SOURCES) \
 # Periferico UART e SoC (conceito A)
 UART_SOURCES := $(SRC)/uart_tx.vhd                 $(SRC)/uart_rx.vhd                 $(SRC)/mips_uart.vhd
 
-SOC_SOURCES := $(CPU_SOURCES)                $(UART_SOURCES)                $(SRC)/mips_ram.vhd                $(SRC)/mips_soc.vhd
+# Controlador de video (conceito A). vga_sync vem antes de mips_vga,
+# que o instancia.
+VGA_SOURCES := $(SRC)/vga_sync.vhd \
+               $(SRC)/mips_vga.vhd
+
+# Perifericos de apoio do jogo (conceito A)
+PERIPH_SOURCES := $(SRC)/periph_buttons.vhd \
+                  $(SRC)/periph_timer.vhd \
+                  $(SRC)/periph_lfsr.vhd \
+                  $(SRC)/periph_hex.vhd
+
+SOC_SOURCES := $(CPU_SOURCES) \
+               $(UART_SOURCES) \
+               $(VGA_SOURCES) \
+               $(PERIPH_SOURCES) \
+               $(SRC)/mips_ram.vhd \
+               $(SRC)/mips_soc.vhd
 
 # Programa que vai para a ROM do projeto Quartus, ou seja, o que roda
 # na FPGA. E a aplicacao do conceito A+.
@@ -115,7 +135,7 @@ include $(shell cocotb-config --makefiles)/Makefile.sim
 # 'all: sim', e definir 'all' de novo aqui apenas acrescenta
 # pre-requisitos ao alvo existente -- o 'sim' dele continuaria rodando,
 # repetindo a ULA (TOPLEVEL padrao) no fim da suite.
-tests: asm ula rom ram cpu programa uart soc
+tests: asm ula rom ram cpu programa uart vga periph soc soc_perif
 	@echo ""
 	@echo "================================"
 	@echo " TODOS OS TESTES PASSARAM"
@@ -183,7 +203,60 @@ SOC_PKG := ../build/mips_rom_init_soc.vhd
 soc:
 	mkdir -p ../build
 	$(PYTHON) $(TOOLS)/asm.py $(SOC_ASM) --vhdl $(SOC_PKG)
-	$(MAKE) sim TOPLEVEL=mips_soc 	            MODULE=test_mips_soc 	            SIM_BUILD=sim_build/soc 	            SIM_ARGS="-gCLKS_PER_BIT=8" 	            VHDL_SOURCES="$(CPU_SOURCES) 	                          $(UART_SOURCES) 	                          $(SOC_PKG) 	                          $(SRC)/mips_rom.vhd 	                          $(SRC)/mips_ram.vhd 	                          $(SRC)/mips_soc.vhd"
+	$(MAKE) sim TOPLEVEL=mips_soc 	            MODULE=test_mips_soc 	            SIM_BUILD=sim_build/soc 	            SIM_ARGS="-gCLKS_PER_BIT=8" 	            VHDL_SOURCES="$(CPU_SOURCES) 	                          $(UART_SOURCES) 	                          $(SOC_PKG) 	                          $(SRC)/mips_rom.vhd 	                          $(SRC)/mips_ram.vhd 	                          $(VGA_SOURCES) 	                          $(PERIPH_SOURCES) 	                          $(SRC)/mips_soc.vhd"
+
+# Controlador de video (conceito A), em DOIS alvos.
+#
+# 'vga' roda a geometria REAL (os generics padrao): 800 ciclos por
+# linha, 525 linhas por quadro. So a temporizacao, que e o que precisa
+# da geometria de verdade.
+#
+# 'vga_tela' encolhe a tela por generic e testa o CONTEUDO: tiles,
+# paleta, cor de fundo, registradores, ENABLE.
+#
+# A divisao e por tempo de simulacao. Para saber em que pixel a
+# varredura esta, o teste ancora na descida de vsync -- e num quadro
+# real isso custa 490 linhas = 392.000 ciclos = ~25 s POR TESTE. Com
+# tudo junto na geometria real a suite do VGA levava 6m33s; assim leva
+# menos de 1 minuto. As constantes de test_vga_tela.py tem que casar
+# com os -g daqui, e o primeiro teste do arquivo trava isso.
+vga: vga_tela
+	$(MAKE) sim TOPLEVEL=mips_vga 	            MODULE=test_vga 	            SIM_BUILD=sim_build/vga 	            VHDL_SOURCES="$(VGA_SOURCES)"
+
+vga_tela:
+	$(MAKE) sim TOPLEVEL=mips_vga 	            MODULE=test_vga_tela 	            SIM_BUILD=sim_build/vga_tela 	            SIM_ARGS="-gH_VISIBLE=64 -gH_FRONT=4 -gH_SYNC=8 -gH_BACK=4 	                      -gV_VISIBLE=48 -gV_FRONT=2 -gV_SYNC=2 -gV_BACK=2" 	            VHDL_SOURCES="$(VGA_SOURCES)"
+
+# Perifericos de apoio do jogo, um alvo por bloco. Cada um e o
+# toplevel do proprio teste, entao nao existe testbench em VHDL: o
+# cocotb aciona os pinos direto do Python.
+periph: botoes timer lfsr
+
+# DEBOUNCE_CYCLES e reduzido por generic: com os 250.000 ciclos reais
+# (10 ms) cada apertada custaria 10 ms de tempo simulado, e o teste
+# aperta os botoes dezenas de vezes. O COMPORTAMENTO do filtro e o
+# mesmo, so a janela e mais curta.
+botoes:
+	$(MAKE) sim TOPLEVEL=periph_buttons 	            MODULE=test_buttons 	            SIM_BUILD=sim_build/botoes 	            SIM_ARGS="-gDEBOUNCE_CYCLES=8" 	            VHDL_SOURCES="$(SRC)/periph_buttons.vhd"
+
+timer:
+	$(MAKE) sim TOPLEVEL=periph_timer 	            MODULE=test_timer 	            SIM_BUILD=sim_build/timer 	            VHDL_SOURCES="$(SRC)/periph_timer.vhd"
+
+lfsr:
+	$(MAKE) sim TOPLEVEL=periph_lfsr 	            MODULE=test_lfsr 	            SIM_BUILD=sim_build/lfsr 	            VHDL_SOURCES="$(SRC)/periph_lfsr.vhd"
+
+# SoC rodando perif_test.asm: exercita TODOS os perifericos e relata o
+# resultado pela serial, que o teste decodifica (ver test_soc_perif.py).
+#
+# E um alvo separado de 'soc' porque o pacote VHDL da ROM carrega UM
+# programa, e cada alvo precisa do seu. Os nomes de arquivo diferem,
+# entao os dois nunca colidem em ../build/.
+PERIF_ASM ?= $(PROGS)/perif_test.asm
+PERIF_PKG := ../build/mips_rom_init_perif.vhd
+
+soc_perif:
+	mkdir -p ../build
+	$(PYTHON) $(TOOLS)/asm.py $(PERIF_ASM) --vhdl $(PERIF_PKG)
+	$(MAKE) sim TOPLEVEL=mips_soc 	            MODULE=test_soc_perif 	            SIM_BUILD=sim_build/soc_perif 	            SIM_ARGS="-gCLKS_PER_BIT=8 -gDEBOUNCE_CYCLES=4" 	            VHDL_SOURCES="$(CPU_SOURCES) 	                          $(UART_SOURCES) 	                          $(VGA_SOURCES) 	                          $(PERIPH_SOURCES) 	                          $(PERIF_PKG) 	                          $(SRC)/mips_rom.vhd 	                          $(SRC)/mips_ram.vhd 	                          $(SRC)/mips_soc.vhd"
 
 # Testes do montador: Python puro, nao precisam de simulador
 asm:
@@ -198,5 +271,5 @@ rom-gen:
 clean::
 	rm -rf sim_build __pycache__ results.xml *.vcd
 
-.PHONY: tests ula rom ram cpu programa uart soc asm rom-gen
+.PHONY: tests ula rom ram cpu programa uart vga vga_tela periph botoes timer lfsr soc soc_perif asm rom-gen
 

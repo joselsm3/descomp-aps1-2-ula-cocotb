@@ -57,3 +57,24 @@ set_false_path -to   [get_ports {HEX4[*]}]
 set_false_path -to   [get_ports {HEX5[*]}]
 set_false_path -from [get_ports {GPIO_0[*]}]
 set_false_path -to   [get_ports {GPIO_0[*]}]
+
+# -------------------------------------------------------------------------
+# Saidas do VGA
+#
+# Tambem false path, pelo mesmo motivo dos LEDs: o destino nao e um
+# registrador com janela de setup, e o DAC resistivo da placa seguido do
+# monitor. O que importa e que RGB, hsync e vsync saiam todos do MESMO
+# dominio de 25 MHz -- e saem, porque nao existe segundo clock no
+# projeto (ver vga_sync.vhd). Uma diferenca de alguns nanossegundos
+# entre eles e irrelevante para um pixel de 40 ns.
+#
+# Sem declarar o false path, o Timing Analyzer reportaria violacoes de
+# I/O contra um requisito que ninguem especificou, poluindo o relatorio
+# e escondendo o caminho critico INTERNO, que e o que o README analisa.
+# -------------------------------------------------------------------------
+
+set_false_path -to [get_ports {VGA_HS}]
+set_false_path -to [get_ports {VGA_VS}]
+set_false_path -to [get_ports {VGA_R[*]}]
+set_false_path -to [get_ports {VGA_G[*]}]
+set_false_path -to [get_ports {VGA_B[*]}]
