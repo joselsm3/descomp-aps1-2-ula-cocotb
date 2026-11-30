@@ -11,6 +11,13 @@ on:
       - programs/**
 
 jobs:
+  # Um job por alvo, em paralelo. fail-fast desligado de proposito: se
+  # dois blocos quebrarem, interessa ver os dois no mesmo relatorio.
+  #
+  # A matriz TEM que cobrir todos os alvos do 'make tests'. Ela ja
+  # esteve desatualizada: rodava apenas asm/ula/rom/ram, e os testes do
+  # core, da UART e do SoC nunca rodaram no CI -- a suite local passava
+  # e o CI dava verde sem ter executado o que importava.
   cocotb:
     name: Cocotb (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -22,14 +29,32 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Montador
+          - name: Montador e projeto
             target: asm
           - name: ULA
             target: ula
+          - name: Tabela de controle
+            target: tabela
           - name: ROM
             target: rom
           - name: RAM
             target: ram
+          - name: Core (um teste por instrucao)
+            target: cpu
+          - name: Programa real
+            target: programa
+          - name: UART
+            target: uart
+          - name: VGA (temporizacao real)
+            target: vga
+          - name: Perifericos (botoes, timer, LFSR)
+            target: periph
+          - name: SoC (decodificador)
+            target: soc
+          - name: SoC (todos os perifericos)
+            target: soc_perif
+          - name: Jogo Snake
+            target: snake
 
     steps:
     - name: Check out the repo
@@ -38,12 +63,19 @@ jobs:
     - name: Run test (${{ matrix.name }})
       run: make -C /var/www/test/ ${{ matrix.target }}
 
-  # src/mips_rom_init.vhd e gerado por tools/asm.py mas fica versionado,
-  # porque o Quartus precisa dele para compilar. Este job garante que o
-  # arquivo versionado continua batendo com o .asm de origem -- ou seja,
-  # que ninguem editou o VHDL gerado a mao nem esqueceu de regerar.
-  rom-drift:
-    name: ROM gerada esta sincronizada com o .asm
+  # Dois arquivos do repo sao GERADOS mas ficam versionados:
+  #
+  #   src/mips_rom_init.vhd        porque o Quartus precisa dele para
+  #                                compilar, e nao da para rodar o
+  #                                montador dentro da sintese;
+  #   docs/tabela_de_controle.md   porque o README a referencia.
+  #
+  # Este job regenera os dois e falha se o que esta versionado divergir.
+  # Sem ele, um arquivo gerado editado a mao (ou esquecido de regerar)
+  # passa a MENTIR sobre o hardware -- que e justamente o problema que
+  # gerar em vez de escrever deveria resolver.
+  gerados-sincronizados:
+    name: Arquivos gerados estao sincronizados
     runs-on: ubuntu-latest
     container:
       image: rafaelcorsi/pl-descomp-cocotb:latest
@@ -53,12 +85,22 @@ jobs:
     - name: Check out the repo
       uses: actions/checkout@v3
 
-    - name: Regerar e comparar
+    - name: ROM gerada bate com o .asm
       run: |
         cd /var/www
         make -C test rom-gen
         if ! git diff --exit-code -- src/mips_rom_init.vhd; then
           echo "::error::src/mips_rom_init.vhd esta dessincronizado do .asm."
           echo "Rode 'make -C test rom-gen' e commite o resultado."
+          exit 1
+        fi
+
+    - name: Tabela de controle bate com o decoder
+      run: |
+        cd /var/www
+        make -C test tabela
+        if ! git diff --exit-code -- docs/tabela_de_controle.md; then
+          echo "::error::docs/tabela_de_controle.md esta dessincronizado do mips_decoder."
+          echo "Rode './run_tests.sh tabela' e commite o resultado."
           exit 1
         fi
