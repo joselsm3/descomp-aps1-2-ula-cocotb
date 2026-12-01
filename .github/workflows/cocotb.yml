@@ -85,9 +85,24 @@ jobs:
     - name: Check out the repo
       uses: actions/checkout@v3
 
+    # O 'git diff' destes passos roda no DIRETORIO DE TRABALHO padrao, e
+    # nao em /var/www. Os jobs de teste usam /var/www porque e o volume
+    # montado no container e la estao os arquivos -- mas o .git NAO e
+    # visivel a partir dele, e o git responde
+    #
+    #     warning: Not a git repository. Use --no-index to compare ...
+    #
+    # e sai com erro de uso, que o 'if !' lia como "ha diferenca". O
+    # resultado era um job que falhava sempre, dizendo a coisa errada.
+    #
+    # safe.directory e necessario porque o usuario do container nao e o
+    # dono dos arquivos que o checkout escreveu, e sem isso o git recusa
+    # o repositorio por "dubious ownership".
+    - name: Confiar no diretorio do checkout
+      run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
     - name: ROM gerada bate com o .asm
       run: |
-        cd /var/www
         make -C test rom-gen
         if ! git diff --exit-code -- src/mips_rom_init.vhd; then
           echo "::error::src/mips_rom_init.vhd esta dessincronizado do .asm."
@@ -97,7 +112,6 @@ jobs:
 
     - name: Tabela de controle bate com o decoder
       run: |
-        cd /var/www
         make -C test tabela
         if ! git diff --exit-code -- docs/tabela_de_controle.md; then
           echo "::error::docs/tabela_de_controle.md esta dessincronizado do mips_decoder."
