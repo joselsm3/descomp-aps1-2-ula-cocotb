@@ -1,33 +1,24 @@
-<title>MIPS single-cycle em VHDL — Snake na DE0-CV</title>
+<title>MIPS single-cycle em VHDL — conceito B+</title>
 
 <style>
   /* ---------------------------------------------------------------
-     Paleta tirada do proprio hardware: sao as cores de 4 bits por
-     canal da paleta do src/mips_vga.vhd, com o nibble replicado para
-     8 bits -- o que o DAC resistivo da DE0-CV faz. As versoes "-ui"
-     sao puxadas para tras em saturacao, porque #0000FF puro vibra
-     como cor de interface mas e correto como pixel.
+     Um relatorio de laboratorio, nao uma vitrine. O assunto aqui nao e
+     visto, e MEDIDO -- entao a cor carrega semantica de medicao:
+     teal para o que fecha, tijolo para o que viola. Nada de acento
+     decorativo.
      --------------------------------------------------------------- */
   :root {
-    --campo:      #07090f;
-    --papel:      #eef1f6;
+    --paper:   #f6f7f9;
+    --ink:     #14161c;
+    --meio:    #555c6b;
+    --fraco:   #868d9c;
+    --rule:    #d8dce3;
+    --card:    #ffffff;
 
-    --parede:     #0000ff;
-    --cobra:      #00ff00;
-    --cabeca:     #88ff88;
-    --comida:     #ff0000;
+    --fecha:   #1f6f5c;   /* slack positivo, timing fechado */
+    --viola:   #a8321e;   /* slack negativo, timing violado */
 
-    --parede-ui:  #2733d6;
-    --cobra-ui:   #0f9c45;
-    --comida-ui:  #c4342a;
-
-    --ground:     var(--papel);
-    --tinta:      #11141c;
-    --meio:       #59617a;
-    --fraco:      #8a91a6;
-    --linha:      #d3d9e4;
-    --caixa:      #ffffff;
-    --realce:     var(--parede-ui);
+    --ground:  var(--paper);
 
     --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -35,41 +26,35 @@
 
   @media (prefers-color-scheme: dark) {
     :root {
-      --ground:  #0a0d14;
-      --tinta:   #e7ebf4;
-      --meio:    #9aa3ba;
-      --fraco:   #6a7389;
-      --linha:   #212738;
-      --caixa:   #111621;
-      --realce:  #6d7cff;
-      --parede-ui: #6d7cff;
-      --cobra-ui:  #35d86c;
-      --comida-ui: #ff6155;
+      --ground: #101218;
+      --ink:    #e9ecf2;
+      --meio:   #a3aab9;
+      --fraco:  #737b8c;
+      --rule:   #262b36;
+      --card:   #171a22;
+      --fecha:  #4fc0a3;
+      --viola:  #e4705a;
     }
   }
   :root[data-theme="dark"] {
-    --ground:  #0a0d14;
-    --tinta:   #e7ebf4;
-    --meio:    #9aa3ba;
-    --fraco:   #6a7389;
-    --linha:   #212738;
-    --caixa:   #111621;
-    --realce:  #6d7cff;
-    --parede-ui: #6d7cff;
-    --cobra-ui:  #35d86c;
-    --comida-ui: #ff6155;
+    --ground: #101218;
+    --ink:    #e9ecf2;
+    --meio:   #a3aab9;
+    --fraco:  #737b8c;
+    --rule:   #262b36;
+    --card:   #171a22;
+    --fecha:  #4fc0a3;
+    --viola:  #e4705a;
   }
   :root[data-theme="light"] {
-    --ground:  var(--papel);
-    --tinta:   #11141c;
-    --meio:    #59617a;
-    --fraco:   #8a91a6;
-    --linha:   #d3d9e4;
-    --caixa:   #ffffff;
-    --realce:  #2733d6;
-    --parede-ui: #2733d6;
-    --cobra-ui:  #0f9c45;
-    --comida-ui: #c4342a;
+    --ground: #f6f7f9;
+    --ink:    #14161c;
+    --meio:   #555c6b;
+    --fraco:  #868d9c;
+    --rule:   #d8dce3;
+    --card:   #ffffff;
+    --fecha:  #1f6f5c;
+    --viola:  #a8321e;
   }
 
   * { box-sizing: border-box; }
@@ -77,241 +62,253 @@
   body {
     margin: 0;
     background: var(--ground);
-    color: var(--tinta);
+    color: var(--ink);
     font-family: var(--sans);
-    font-size: 16px;
-    line-height: 1.6;
+    font-size: 16.5px;
+    line-height: 1.62;
     -webkit-font-smoothing: antialiased;
   }
 
   .wrap {
-    max-width: 1080px;
+    max-width: 920px;
     margin: 0 auto;
-    padding: clamp(28px, 5vw, 72px) clamp(18px, 4vw, 40px) 96px;
+    padding: clamp(28px, 5vw, 76px) clamp(18px, 4vw, 36px) 92px;
   }
 
-  /* --- cabecalho ------------------------------------------------- */
-
-  header { display: flex; flex-direction: column; gap: 14px; }
+  /* --- cabecalho --------------------------------------------------- */
 
   .eyebrow {
     font-family: var(--mono);
-    font-size: 12px;
-    letter-spacing: 0.14em;
+    font-size: 11.5px;
+    letter-spacing: 0.16em;
     text-transform: uppercase;
-    color: var(--meio);
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 14px;
+    color: var(--fraco);
+    margin: 0 0 16px;
   }
-  .eyebrow b { color: var(--realce); font-weight: 600; }
+  .eyebrow b { color: var(--fecha); font-weight: 600; }
 
   h1 {
-    margin: 0;
-    font-family: var(--mono);
-    font-size: clamp(27px, 4.6vw, 46px);
-    line-height: 1.08;
-    font-weight: 600;
-    letter-spacing: -0.02em;
+    margin: 0 0 14px;
+    font-size: clamp(28px, 4.4vw, 44px);
+    line-height: 1.1;
+    font-weight: 700;
+    letter-spacing: -0.028em;
     text-wrap: balance;
   }
-  h1 span { color: var(--meio); font-weight: 400; }
 
   .lede {
     margin: 0;
-    max-width: 60ch;
-    font-size: clamp(16px, 1.8vw, 18.5px);
+    max-width: 62ch;
+    font-size: clamp(16.5px, 1.8vw, 18.5px);
     color: var(--meio);
   }
+  .lede strong { color: var(--ink); font-weight: 600; }
 
-  /* --- o monitor -------------------------------------------------- */
+  /* --- a tese: o veredito de timing --------------------------------- */
 
-  .monitor {
-    margin: clamp(30px, 5vw, 52px) 0 0;
-    display: grid;
-    gap: 12px;
+  .verdito {
+    margin: clamp(32px, 5vw, 56px) 0 0;
+    border-top: 2px solid var(--ink);
+    border-bottom: 1px solid var(--rule);
   }
-  .bezel {
-    background: var(--campo);
-    border: 1px solid var(--linha);
-    padding: clamp(10px, 2vw, 18px);
-    display: grid;
-    place-items: center;
-  }
-  .bezel img {
-    display: block;
-    width: 100%;
-    max-width: 720px;
-    height: auto;
-    image-rendering: pixelated;
-  }
-  figcaption {
+  .verdito h2 {
     font-family: var(--mono);
-    font-size: 12.5px;
-    line-height: 1.55;
-    color: var(--fraco);
-    max-width: 72ch;
-  }
-  figcaption b { color: var(--meio); font-weight: 600; }
-
-  /* --- numeros ---------------------------------------------------- */
-
-  .specs {
-    margin: clamp(34px, 5vw, 56px) 0 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 1px;
-    background: var(--linha);
-    border: 1px solid var(--linha);
-  }
-  .spec { background: var(--caixa); padding: 15px 16px 16px; }
-  .spec dt {
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.1em;
+    font-size: 11.5px;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--fraco);
-    margin: 0 0 6px;
-  }
-  .spec dd {
-    margin: 0;
-    font-family: var(--mono);
-    font-size: 21px;
     font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    letter-spacing: -0.01em;
+    margin: 14px 0 18px;
   }
-  .spec dd small {
-    display: block;
-    font-size: 11.5px;
+  .medidas {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  @media (min-width: 680px) {
+    .medidas { grid-template-columns: 1fr 1fr; }
+    .medidas .medida + .medida {
+      border-left: 1px solid var(--rule);
+      padding-left: clamp(18px, 3vw, 32px);
+    }
+  }
+  .medida { padding: 0 0 22px; }
+  .medida + .medida { padding-top: 22px; border-top: 1px solid var(--rule); }
+  @media (min-width: 680px) {
+    .medida + .medida { padding-top: 0; border-top: none; }
+  }
+
+  .medida .cond {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--meio);
+    margin: 0 0 4px;
+  }
+  .medida .slack {
+    font-family: var(--mono);
+    font-size: clamp(30px, 5vw, 44px);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.05;
+  }
+  .medida .slack small {
+    font-size: 0.42em;
     font-weight: 400;
     letter-spacing: 0;
     color: var(--meio);
-    margin-top: 3px;
+    margin-left: 0.4em;
   }
-  .spec.ok dd { color: var(--cobra-ui); }
-
-  /* --- secoes ----------------------------------------------------- */
-
-  section { margin-top: clamp(40px, 6vw, 68px); }
-
-  h2 {
-    margin: 0 0 4px;
+  .medida.ruim .slack { color: var(--viola); }
+  .medida.bom  .slack { color: var(--fecha); }
+  .medida .nota {
+    margin: 10px 0 0;
+    font-size: 14.5px;
+    color: var(--meio);
+    max-width: 44ch;
+  }
+  .medida .tag {
+    display: inline-block;
     font-family: var(--mono);
-    font-size: 13px;
-    letter-spacing: 0.13em;
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
-    color: var(--realce);
-    font-weight: 600;
+    padding: 2px 7px;
+    margin-bottom: 10px;
   }
-  h2 + .sub {
-    margin: 0 0 20px;
-    font-size: 21px;
+  .medida.ruim .tag { color: var(--viola); border: 1px solid var(--viola); }
+  .medida.bom  .tag { color: var(--fecha); border: 1px solid var(--fecha); }
+
+  .verdito .fecho {
+    margin: 0;
+    padding: 16px 0 18px;
+    border-top: 1px solid var(--rule);
+    color: var(--meio);
+    font-size: 15px;
+    max-width: 70ch;
+  }
+  .verdito .fecho strong { color: var(--ink); font-weight: 600; }
+
+  /* --- secoes ------------------------------------------------------- */
+
+  section { margin-top: clamp(40px, 6vw, 64px); }
+
+  h2.sec {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--fraco);
     font-weight: 600;
-    letter-spacing: -0.015em;
+    margin: 0 0 6px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid var(--ink);
+  }
+  h3 {
+    margin: 20px 0 10px;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.016em;
     text-wrap: balance;
   }
-
   p { max-width: 68ch; }
-  p.tight { margin: 0 0 14px; }
 
-  /* --- tabelas ---------------------------------------------------- */
+  /* --- tabelas ------------------------------------------------------- */
 
-  .scroll { overflow-x: auto; }
+  .scroll { overflow-x: auto; margin-top: 14px; }
   table {
     border-collapse: collapse;
     width: 100%;
-    font-family: var(--mono);
-    font-size: 13px;
+    font-size: 14px;
     font-variant-numeric: tabular-nums;
-    min-width: 520px;
-  }
-  caption {
-    text-align: left;
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--fraco);
-    padding-bottom: 8px;
+    min-width: 480px;
   }
   th, td {
     text-align: left;
-    padding: 7px 14px 7px 0;
-    border-bottom: 1px solid var(--linha);
+    padding: 8px 16px 8px 0;
+    border-bottom: 1px solid var(--rule);
     vertical-align: top;
   }
   thead th {
-    font-weight: 600;
-    color: var(--meio);
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    border-bottom-width: 2px;
-  }
-  td.addr { color: var(--realce); white-space: nowrap; }
-  tbody tr:last-child td { border-bottom: none; }
-
-  /* --- paleta ----------------------------------------------------- */
-
-  .palette {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
-    gap: 1px;
-    background: var(--linha);
-    border: 1px solid var(--linha);
-  }
-  .sw { background: var(--caixa); padding: 0; }
-  .sw .chip { height: 42px; }
-  .sw .lab {
     font-family: var(--mono);
+    font-weight: 600;
+    color: var(--fraco);
     font-size: 10.5px;
-    line-height: 1.4;
-    padding: 6px 8px 8px;
-    color: var(--meio);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--ink);
   }
-  .sw .lab b { display: block; color: var(--tinta); font-weight: 600; }
+  td.num, th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+  td.hex { font-family: var(--mono); white-space: nowrap; color: var(--fecha); }
+  td.instr { font-family: var(--mono); font-size: 13px; }
+  tbody tr:last-child td { border-bottom: none; }
+  .total td { font-weight: 600; border-top: 1px solid var(--ink); }
 
-  /* --- par de capturas -------------------------------------------- */
+  /* --- bloco de codigo / caminho -------------------------------------- */
 
-  .pair {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 22px;
+  pre {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.6;
+    background: var(--card);
+    border: 1px solid var(--rule);
+    border-left: 2px solid var(--ink);
+    padding: 15px 18px;
+    overflow-x: auto;
+    margin: 16px 0;
   }
-  @media (min-width: 760px) {
-    .pair { grid-template-columns: 1fr 1fr; }
-  }
-  .pair figure { margin: 0; display: grid; gap: 10px; }
-
-  /* --- nota ------------------------------------------------------- */
-
-  .nota {
-    border-left: 2px solid var(--comida-ui);
-    padding: 2px 0 2px 18px;
-    margin-top: 26px;
-  }
-  .nota p { margin: 0; color: var(--meio); }
-  .nota strong { color: var(--tinta); }
-
   code {
     font-family: var(--mono);
     font-size: 0.9em;
-    background: var(--caixa);
-    border: 1px solid var(--linha);
-    padding: 0.1em 0.38em;
+  }
+  p code, li code, td code {
+    background: var(--card);
+    border: 1px solid var(--rule);
+    padding: 0.08em 0.34em;
   }
 
-  footer {
-    margin-top: clamp(48px, 7vw, 80px);
-    padding-top: 20px;
-    border-top: 1px solid var(--linha);
+  ol.razoes { max-width: 68ch; padding-left: 0; list-style: none; counter-reset: r; }
+  ol.razoes li {
+    counter-increment: r;
+    padding: 14px 0 14px 44px;
+    border-top: 1px solid var(--rule);
+    position: relative;
+  }
+  ol.razoes li::before {
+    content: counter(r);
+    position: absolute;
+    left: 0;
+    top: 14px;
     font-family: var(--mono);
     font-size: 12px;
     color: var(--fraco);
+    border: 1px solid var(--rule);
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+  }
+  ol.razoes b { font-weight: 600; }
+
+  .adicional {
+    margin-top: clamp(40px, 6vw, 64px);
+    padding: 18px 20px;
+    background: var(--card);
+    border: 1px solid var(--rule);
+  }
+  .adicional h3 { margin-top: 0; font-size: 17px; }
+  .adicional p { margin-bottom: 0; color: var(--meio); font-size: 15px; }
+
+  footer {
+    margin-top: clamp(44px, 6vw, 72px);
+    padding-top: 18px;
+    border-top: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--fraco);
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 20px;
+    gap: 6px 22px;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -321,225 +318,308 @@
 
 <div class="wrap">
 
-  <header>
-    <p class="eyebrow">
-      <span>APS final · DESCOMP · Insper 2026-2</span>
-      <span>·</span>
-      <span>José Salas</span>
-      <span>·</span>
-      <b>Conceito A+</b>
+  <p class="eyebrow">
+    APS final · DESCOMP · Insper 2026-2 · José Salas · <b>Conceito B+</b>
+  </p>
+
+  <h1>MIPS single-cycle de 32 bits em VHDL</h1>
+
+  <p class="lede">
+    <strong>48 instruções</strong> cobrindo os conceitos C, C+, B e B+,
+    escritas do zero e sintetizadas para a Terasic DE0-CV. Verificado por
+    <strong>239 testes automatizados</strong> em cocotb + GHDL, com um
+    teste por instrução.
+  </p>
+
+  <!-- ---------------------------------------------------------------
+       A tese do projeto: o clock não foi escolhido, foi medido.
+       --------------------------------------------------------------- -->
+  <div class="verdito">
+    <h2>A decisão que define o projeto</h2>
+
+    <div class="medidas">
+      <div class="medida ruim">
+        <span class="tag">Rejeitado</span>
+        <p class="cond">Direto nos 50 MHz do oscilador</p>
+        <p class="slack">−3,571<small>ns</small></p>
+        <p class="nota">
+          Slack de setup <em>negativo</em>, TNS −829 ns. O circuito
+          <strong>não fecha timing</strong>: gravado assim funcionaria de
+          forma intermitente conforme temperatura e lote do chip.
+        </p>
+      </div>
+      <div class="medida bom">
+        <span class="tag">Entregue</span>
+        <p class="cond">CLOCK_50 dividido por 2 — 25 MHz</p>
+        <p class="slack">+4,803<small>ns</small></p>
+        <p class="nota">
+          TNS 0,000. Hold e largura mínima de pulso também fecham.
+          Fmax medido de <strong>32,90 MHz</strong>, no pior corner
+          (<em>Slow 1100mV 85C</em>).
+        </p>
+      </div>
+    </div>
+
+    <p class="fecho">
+      O divisor por 2 <strong>não é conservadorismo</strong>: 32,90 MHz é
+      menor que 50 MHz, então a divisão é necessidade — e é mensurável,
+      não opinião. Medir o Fmax e respeitá-lo foi a escolha de projeto,
+      em vez de ignorar uma violação que só apareceria na demonstração.
     </p>
-    <h1>MIPS single-cycle em VHDL,<br><span>jogando Snake numa DE0-CV</span></h1>
-    <p class="lede">
-      Processador de 32 bits escrito do zero, com seis periféricos mapeados
-      em memória e um jogo em assembly rodando nele. Tudo verificado por
-      237 testes automatizados — incluindo o jogo inteiro, em simulação.
-    </p>
-  </header>
+  </div>
 
-  <figure class="monitor">
-    <div class="bezel">
-      <img src="snake.gif"
-           alt="Animação do jogo Snake: moldura azul de parede, cobra verde
-                crescendo e comida vermelha numa grade de 40 por 30 blocos">
-    </div>
-    <figcaption>
-      <b>Isto não é um mockup.</b> É o jogo rodando no processador, em
-      simulação GHDL: um teste aperta os botões, o programa MIPS executa, e
-      cada quadro é o conteúdo da RAM de tiles reconstruído das escritas que
-      o processador fez no barramento de dados. As cores são a paleta do
-      <code>mips_vga.vhd</code>.
-    </figcaption>
-  </figure>
-
-  <dl class="specs">
-    <div class="spec">
-      <dt>Instruções</dt>
-      <dd>48<small>conceitos C a B+</small></dd>
-    </div>
-    <div class="spec ok">
-      <dt>Testes</dt>
-      <dd>237<small>todos passando, local e CI</small></dd>
-    </div>
-    <div class="spec">
-      <dt>Lógica</dt>
-      <dd>1.883<small>ALMs — 10 % do chip</small></dd>
-    </div>
-    <div class="spec">
-      <dt>Fmax medido</dt>
-      <dd>26,82<small>MHz — rodando a 25 MHz</small></dd>
-    </div>
-    <div class="spec ok">
-      <dt>Slack de setup</dt>
-      <dd>+1,360<small>ns — TNS 0,000</small></dd>
-    </div>
-    <div class="spec">
-      <dt>PLLs</dt>
-      <dd>0<small>um domínio de clock só</small></dd>
-    </div>
-  </dl>
-
+  <!-- --------------------------------------------------------------- -->
   <section>
-    <h2>A decisão central</h2>
-    <p class="sub">Um clock só para o processador e para o vídeo</p>
-    <p class="tight">
-      O processador já rodava a 25 MHz por causa do Fmax medido — a ULA é um
-      ripple-carry de 32 estágios, mantido estrutural de propósito, e num
-      single-cycle ele está no caminho de toda instrução. E 25 MHz é, a 0,7 %
-      de distância, o pixel clock de 640×480.
-    </p>
-    <p class="tight">
-      Então o VGA usa o <em>mesmo</em> clock. Isso elimina a PLL, elimina o
-      cruzamento de domínio de clock na RAM de tiles — que vira um dual-port
-      comum, sem sincronizador e sem a classe de bug mais difícil de depurar
-      num projeto de FPGA — e deixa o sistema inteiro com dois domínios, sendo
-      que o segundo é só o flip-flop do divisor.
-    </p>
-    <p>
-      O preço é a taxa de quadro: 59,52 Hz em vez de 60,00. Nenhum monitor se
-      importa. Uma restrição de timing virou a simplificação central do projeto.
-    </p>
-  </section>
+    <h2 class="sec">Repertório</h2>
+    <h3>As 48 instruções, por etapa da rubrica</h3>
 
-  <section>
-    <h2>Verificação cruzada</h2>
-    <p class="sub">Duas capturas que provam coisas diferentes</p>
-    <div class="pair">
-      <figure>
-        <div class="bezel">
-          <img src="snake.png"
-               alt="Um quadro do jogo em 640x480, reconstruído do barramento">
-        </div>
-        <figcaption>
-          <b>O barramento espionado.</b> A grade de tiles reconstruída das
-          escritas do processador. Prova que o <em>programa</em> desenha
-          certo — e passa pelo decodificador de endereços de verdade.
-        </figcaption>
-      </figure>
-      <figure>
-        <div class="bezel">
-          <img src="vga_frame.png"
-               alt="Um quadro capturado pixel a pixel dos pinos VGA">
-        </div>
-        <figcaption>
-          <b>Os pinos amostrados.</b> 640×480 lidos pixel por pixel de
-          <code>vga_r/g/b</code>, na geometria real de 800×525 — 420.000
-          amostras. É o sinal que o monitor receberia. Prova que o
-          <em>hardware de vídeo</em> vira pixel correto.
-        </figcaption>
-      </figure>
-    </div>
-    <div class="nota">
-      <p>
-        <strong>O que nenhuma das duas prova:</strong> que os pinos físicos
-        estão nos lugares certos no <code>.qsf</code>. Isso só a placa
-        responde — e é para isso que <code>vga_teste.asm</code> existe e deve
-        rodar antes do jogo.
-      </p>
-    </div>
-  </section>
-
-  <section>
-    <h2>Mapa de memória</h2>
-    <p class="sub">Seis periféricos, decodificados só por bits de endereço</p>
     <div class="scroll">
       <table>
-        <caption>Espaço de dados — <code>d_addr(28)</code> separa memória de
-          periférico; <code>d_addr(26..24)</code> escolhe qual</caption>
         <thead>
-          <tr><th>Faixa</th><th>Dispositivo</th><th>Registradores</th></tr>
+          <tr><th>Etapa</th><th>Instruções</th><th class="num">Qtd.</th></tr>
         </thead>
         <tbody>
           <tr>
-            <td class="addr">0x0000_0000</td>
-            <td>RAM de dados</td>
-            <td>4 KB, byte enables para <code>sb</code>/<code>sh</code></td>
+            <td><strong>C</strong></td>
+            <td class="instr">add addu addi addiu sub subu slt sltu slti
+              sltiu and andi or ori xor xori nor lui sll srl sra lw sw
+              beq bne j jal jr</td>
+            <td class="num">28</td>
           </tr>
           <tr>
-            <td class="addr">0x1000_0000</td>
-            <td>UART</td>
-            <td>DATA · STATUS · CONTROL</td>
+            <td><strong>C+</strong></td>
+            <td class="instr">lb lh lbu lhu sb sh</td>
+            <td class="num">6</td>
           </tr>
           <tr>
-            <td class="addr">0x1100_0000</td>
-            <td>VGA — registradores</td>
-            <td>STATUS (flag de quadro) · CONTROL</td>
+            <td><strong>B</strong></td>
+            <td class="instr">sllv srlv srav bltz bgez blez bgtz jalr</td>
+            <td class="num">8</td>
           </tr>
           <tr>
-            <td class="addr">0x1200_0000</td>
-            <td>VGA — RAM de tiles</td>
-            <td>1200 tiles, uma palavra cada, só escrita</td>
+            <td><strong>B+</strong></td>
+            <td class="instr">mult multu mfhi mflo mthi mtlo</td>
+            <td class="num">6</td>
           </tr>
-          <tr>
-            <td class="addr">0x1300_0000</td>
-            <td>Botões</td>
-            <td>KEY3..KEY0, debounce de 10 ms</td>
-          </tr>
-          <tr>
-            <td class="addr">0x1400_0000</td>
-            <td>Timer</td>
-            <td>PERIOD · STATUS · CONTROL · COUNT</td>
-          </tr>
-          <tr>
-            <td class="addr">0x1500_0000</td>
-            <td>LFSR</td>
-            <td>VALUE — ler avança o gerador</td>
-          </tr>
-          <tr>
-            <td class="addr">0x1600_0000</td>
-            <td>Displays</td>
-            <td>24 bits em 6 dígitos</td>
+          <tr class="total">
+            <td colspan="2">Cada uma com teste próprio</td>
+            <td class="num">48</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p style="margin-top:18px">
-      O jogo fala com o hardware só por <code>lw</code> e <code>sw</code>:
-      pintar um bloco é um store, ler os botões é um load. Não existe
-      instrução de I/O.
-    </p>
-  </section>
 
-  <section>
-    <h2>A paleta</h2>
-    <p class="sub">Dezesseis cores, 4 bits por canal</p>
-    <p class="tight">
-      O DAC da DE0-CV tem 4 bits por cor. Cada nibble vira 8 bits replicado
-      (<code>0xA</code> → <code>0xAA</code>) — então estes são, literalmente,
-      os valores que saem nos pinos.
-    </p>
-    <div class="palette">
-      <div class="sw"><div class="chip" style="background:#000000"></div>
-        <div class="lab"><b>0 · 000</b>vazio</div></div>
-      <div class="sw"><div class="chip" style="background:#00ff00"></div>
-        <div class="lab"><b>1 · 0F0</b>corpo</div></div>
-      <div class="sw"><div class="chip" style="background:#88ff88"></div>
-        <div class="lab"><b>2 · 8F8</b>cabeça</div></div>
-      <div class="sw"><div class="chip" style="background:#ff0000"></div>
-        <div class="lab"><b>3 · F00</b>comida</div></div>
-      <div class="sw"><div class="chip" style="background:#0000ff"></div>
-        <div class="lab"><b>4 · 00F</b>parede</div></div>
-      <div class="sw"><div class="chip" style="background:#880000"></div>
-        <div class="lab"><b>11 · 800</b>game over</div></div>
-    </div>
-  </section>
-
-  <section>
-    <h2>O que falta</h2>
-    <p class="sub">Só o que exige a placa na mão</p>
     <p>
-      Código, testes, síntese, documentação e CI estão prontos e no
-      repositório. Restam três coisas físicas: conferir os pinos VGA contra o
-      manual da DE0-CV, gravar o <code>.sof</code> e validar com
-      <code>vga_teste.asm</code> antes do jogo, e gravar os dois vídeos — cujos
-      roteiros, minuto a minuto, já estão no README.
+      A tabela completa <strong>opcode/funct → 20 sinais de controle</strong>
+      é <em>gerada</em> lendo o decoder, instrução por instrução — então
+      não pode discordar do hardware. Foi essa geração que pegou dois
+      erros de contagem na documentação, que dizia 58 instruções.
     </p>
   </section>
+
+  <!-- --------------------------------------------------------------- -->
+  <section>
+    <h2 class="sec">Prova</h2>
+    <h3>Um programa, vinte resultados conferidos</h3>
+
+    <p>
+      <code>programs/demo_bmais.asm</code> — 198 instruções que exercitam
+      todos os grupos exigidos e gravam cada resultado num endereço
+      conhecido da RAM. O teste confere valor por valor, com a conta de
+      cada um documentada: número mágico sem explicação é inverificável.
+    </p>
+
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th class="num">Addr</th><th>Valor</th><th>O que prova</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="num">0x200</td><td class="hex">0x00375F00</td>
+            <td><code>fatorial(10)</code> recursivo — <code>jal</code>/<code>jr</code>
+              com <strong>pilha</strong> e <code>mult</code></td></tr>
+          <tr><td class="num">0x204</td><td class="hex">0x01020304</td>
+            <td>bubble sort em <strong>bytes</strong> com <code>lb</code>/<code>sb</code>:
+              <code>7 3 9 1 8 2 5 4</code> ordenado</td></tr>
+          <tr><td class="num">0x214</td><td class="hex">0xFFFFFFFE</td>
+            <td><code>multu</code> de <code>0xFFFFFFFF²</code> — o <code>HI</code></td></tr>
+          <tr><td class="num">0x21C</td><td class="hex">0x00000000</td>
+            <td>o <strong>mesmo produto</strong> com <code>mult</code>: mesmo
+              <code>LO</code>, <code>HI</code> diferente. É o caso que
+              separa com sinal de sem sinal</td></tr>
+          <tr><td class="num">0x220</td><td class="hex">0xCAFE0001</td>
+            <td><code>mthi</code> — o outro caminho de escrita de <code>HI</code>,
+              pelo banco e não pelo multiplicador</td></tr>
+          <tr><td class="num">0x230</td><td class="hex">0xF8000000</td>
+            <td><code>srav</code> de <code>0x80000000</code>: replica o bit
+              de sinal, ao contrário de <code>srlv</code></td></tr>
+          <tr><td class="num">0x234</td><td class="hex">0x00000A65</td>
+            <td>tabela verdade dos <strong>12 casos</strong> de
+              <code>bltz</code>/<code>bgez</code>/<code>blez</code>/<code>bgtz</code>
+              contra −1, 0 e 1, num número só</td></tr>
+          <tr><td class="num">0x23C</td><td class="hex">0xFFFFFFFF</td>
+            <td><code>lb</code> de <code>0xFF</code> com sinal; o mesmo byte
+              com <code>lbu</code> dá <code>0xFF</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      Um segundo teste prova que o sort escreve <strong>um byte por
+      vez</strong>: cada <code>sb</code> ativa exatamente um byte enable, e
+      o byte enable corresponde aos 2 bits baixos do endereço. Sem ele, o
+      sort poderia estar funcionando por read-modify-write disfarçado —
+      daria o resultado certo sem exercitar o conceito C+.
+    </p>
+  </section>
+
+  <!-- --------------------------------------------------------------- -->
+  <section>
+    <h2 class="sec">Síntese</h2>
+    <h3>O processador sozinho, na DE0-CV</h3>
+
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th>Recurso</th><th class="num">Usado</th>
+            <th class="num">Disponível</th><th class="num">%</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Lógica (ALMs)</td><td class="num">1.524</td>
+            <td class="num">18.480</td><td class="num">8 %</td></tr>
+          <tr><td>Registradores</td><td class="num">1.165</td>
+            <td class="num">—</td><td class="num">—</td></tr>
+          <tr><td>Memória de bloco</td><td class="num">32.768 bits</td>
+            <td class="num">3.153.920</td><td class="num">1 %</td></tr>
+          <tr><td>Blocos M10K</td><td class="num">4</td>
+            <td class="num">308</td><td class="num">1 %</td></tr>
+          <tr><td>Blocos DSP</td><td class="num">6</td>
+            <td class="num">66</td><td class="num">9 %</td></tr>
+          <tr><td>Pinos de I/O</td><td class="num">63</td>
+            <td class="num">224</td><td class="num">28 %</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      Os 4 blocos M10K são a RAM de dados. Os 6 DSP são o multiplicador
+      32×32 → 64 de <code>mult</code>/<code>multu</code>. A ROM
+      <strong>não</strong> usa M10K: ela é combinacional, porque o fetch
+      acontece no mesmo ciclo, e um bloco de memória não tem porta de
+      leitura combinacional — então fica em lógica. O banco de
+      registradores também, pelo mesmo motivo: duas portas de leitura
+      assíncronas não são mapeáveis em M10K, e ele é o módulo mais caro do
+      projeto.
+    </p>
+  </section>
+
+  <!-- --------------------------------------------------------------- -->
+  <section>
+    <h2 class="sec">Caminho crítico</h2>
+    <h3>Por que é este caminho que limita a frequência</h3>
+
+    <pre>de     mips_cpu|mips_pc_reg|pc_int[8]
+até    mips_ram|...|ram_block1a0~portb_address_reg8
+
+       11 níveis de lógica · chegada em 21,329 ns · slack +4,803 ns
+
+PC → ROM (combinacional) → decoder + banco de registradores
+   → mux alu_src → ULA (32 carries em cadeia) → d_addr
+   → registrador de endereço da porta de leitura da RAM</pre>
+
+    <ol class="razoes">
+      <li>
+        <b>A ULA é um ripple-carry de 32 estágios.</b> Uma cadeia de 32
+        células de 1 bit, cada uma com um full adder — a estrutura do
+        APS1, mantida de propósito. O carry do bit 0 precisa propagar até
+        o bit 31, e esse atraso cresce linearmente com a largura. Num
+        single-cycle esse somador está no caminho de <em>toda</em>
+        instrução.
+      </li>
+      <li>
+        <b>A ROM é combinacional e está dentro do caminho.</b> O fetch tem
+        que acontecer no mesmo ciclo, então ela lê sem clock e vira
+        lógica. É também por isso que <em>o programa carregado muda o
+        Fmax</em>.
+      </li>
+      <li>
+        <b>O destino é capturado na borda de descida.</b> A RAM lê na
+        descida, o que é necessário para inferir M10K — então o endereço
+        produzido pela ULA tem <strong>meio período</strong> para
+        assentar, não um período inteiro.
+      </li>
+    </ol>
+
+    <h3>O efeito da ROM, isolado</h3>
+    <p>
+      Três compilações do <strong>mesmo RTL</strong>, trocando apenas o
+      programa carregado:
+    </p>
+
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th>Programa</th><th class="num">Palavras</th>
+            <th class="num">ALMs da ROM</th><th class="num">Fmax</th>
+            <th class="num">Slack</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>vga_teste.asm</code></td><td class="num">110</td>
+            <td class="num">77</td><td class="num">28,29 MHz</td>
+            <td class="num">+2,328 ns</td></tr>
+          <tr><td><code>demo_bmais.asm</code></td><td class="num">198</td>
+            <td class="num">131</td><td class="num">28,25 MHz</td>
+            <td class="num">+2,303 ns</td></tr>
+          <tr><td><code>snake.asm</code></td><td class="num">388</td>
+            <td class="num">274</td><td class="num">26,82 MHz</td>
+            <td class="num">+1,360 ns</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      Programa maior usa mais constantes distintas, a ROM combinacional
+      fica maior e mais lenta, e o Fmax cai junto. Medido, não suposto.
+      <em>(Estes números são do sistema completo, com os periféricos; o
+      processador sozinho tem o dobro da folga.)</em>
+    </p>
+  </section>
+
+  <!-- --------------------------------------------------------------- -->
+  <section>
+    <h2 class="sec">Reprodução</h2>
+    <h3>Três comandos</h3>
+
+    <pre>./run_tests.sh cpu     # 64 testes, UM POR INSTRUÇÃO, nos casos de borda
+./run_tests.sh demo    # o programa de C a B+: 20 resultados conferidos
+cd quartus &amp;&amp; quartus_sh --flow compile mips_core</pre>
+
+    <p>
+      A suíte roda dentro da mesma imagem Docker do CI, então o que passa
+      localmente passa no GitHub Actions — onde os 15 jobs rodam em
+      paralelo a cada push. Dois arquivos do repositório são gerados mas
+      ficam versionados (o conteúdo da ROM e a tabela de controle); um job
+      regenera os dois e falha se divergirem, porque arquivo gerado
+      editado à mão passa a mentir sobre o hardware.
+    </p>
+  </section>
+
+  <div class="adicional">
+    <h3>Material adicional, fora do escopo entregue</h3>
+    <p>
+      O repositório também contém, prontos e testados, um controlador de
+      vídeo VGA 640×480 em modo tile, cinco periféricos mapeados em
+      memória (UART, botões com debounce, timer, LFSR e displays) e um
+      jogo Snake de 388 instruções em assembly — conceito A/A+. Eles não
+      fazem parte desta entrega.
+    </p>
+  </div>
 
   <footer>
     <span>Terasic DE0-CV · Cyclone V 5CEBA4F23C7</span>
     <span>Quartus Prime Lite 25.1</span>
     <span>cocotb + GHDL</span>
+    <span>239 testes</span>
   </footer>
 
 </div>
