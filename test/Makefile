@@ -16,6 +16,8 @@
 #   make soc          so o SoC completo com todos os perifericos
 #   make soc_perif    SoC rodando o programa que testa cada periferico
 #   make snake        o JOGO do conceito A+ rodando no processador
+#   make captura      grava os quadros do jogo (para virar GIF)
+#   make captura-vga  grava UM quadro dos pinos VGA, geometria real
 #   make asm          so o montador (Python puro, sem simulador)
 #   make rom-gen      regera src/mips_rom_init.vhd a partir do .asm padrao
 #   make clean        limpa artefatos de simulacao
@@ -301,6 +303,28 @@ snake:
 tabela:
 	$(MAKE) sim TOPLEVEL=mips_decoder 	            MODULE=test_decoder_tabela 	            SIM_BUILD=sim_build/tabela 	            VHDL_SOURCES="$(SRC)/mips_decoder.vhd"
 
+# CAPTURA o que o jogo desenha, para virar imagem. Nao e teste de
+# corretude (isso e o alvo snake): grava a grade de tiles quadro a
+# quadro em ../build/snake_frames.txt, jogando sozinho.
+#
+# tools/render_snake.py converte em GIF e PNG, e roda FORA do
+# container -- o Pillow nao esta instalado na imagem do CI.
+#
+# Nao entra no make tests: nada aqui verifica o processador, e a
+# captura do quadro VGA real leva minutos.
+captura:
+	mkdir -p ../build
+	$(PYTHON) $(TOOLS)/asm.py $(SNAKE_ASM) 	    --equ VEL_INICIAL=200 --equ VEL_PASSO=20 --equ VEL_MINIMA=100 	    --vhdl $(SNAKE_PKG)
+	$(MAKE) sim TOPLEVEL=mips_soc 	            MODULE=test_captura 	            SIM_BUILD=sim_build/captura 	            SIM_ARGS="-gCLKS_PER_BIT=8 -gDEBOUNCE_CYCLES=4 $(TELA_SIM)" 	            VHDL_SOURCES="$(CPU_SOURCES) 	                          $(UART_SOURCES) 	                          $(VGA_SOURCES) 	                          $(PERIPH_SOURCES) 	                          $(SNAKE_PKG) 	                          $(SRC)/mips_rom.vhd 	                          $(SRC)/mips_ram.vhd 	                          $(SRC)/mips_soc.vhd"
+
+# Captura UM quadro dos pinos VGA, na geometria REAL de 800x525.
+# 420.000 amostras: leva minutos. Prova que o caminho
+# tile -> paleta -> pixel -> pino esta certo de ponta a ponta.
+captura-vga:
+	mkdir -p ../build
+	$(PYTHON) $(TOOLS)/asm.py $(SNAKE_ASM) 	    --equ VEL_INICIAL=200 --equ VEL_PASSO=20 --equ VEL_MINIMA=100 	    --vhdl $(SNAKE_PKG)
+	CAPTURA_VGA=1 CAPTURA_PASSOS=4 $(MAKE) sim TOPLEVEL=mips_soc 	            MODULE=test_captura 	            SIM_BUILD=sim_build/captura_vga 	            SIM_ARGS="-gCLKS_PER_BIT=8 -gDEBOUNCE_CYCLES=4" 	            VHDL_SOURCES="$(CPU_SOURCES) 	                          $(UART_SOURCES) 	                          $(VGA_SOURCES) 	                          $(PERIPH_SOURCES) 	                          $(SNAKE_PKG) 	                          $(SRC)/mips_rom.vhd 	                          $(SRC)/mips_ram.vhd 	                          $(SRC)/mips_soc.vhd"
+
 # Testes do montador: Python puro, nao precisam de simulador
 asm:
 	cd .. && $(PYTHON) -m pytest test/test_asm.py test/test_projeto.py -q
@@ -314,5 +338,5 @@ rom-gen:
 clean::
 	rm -rf sim_build __pycache__ results.xml *.vcd
 
-.PHONY: tests ula tabela rom ram cpu programa uart vga vga_tela periph botoes timer lfsr soc soc_perif snake asm rom-gen
+.PHONY: tests ula tabela rom ram cpu programa uart vga vga_tela periph botoes timer lfsr soc soc_perif snake captura captura-vga asm rom-gen
 

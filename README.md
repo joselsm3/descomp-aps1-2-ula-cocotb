@@ -22,6 +22,7 @@ com entrada de botões simulada.
 ## Sumário
 
 - [O jogo](#o-jogo)
+- [Como estas imagens foram geradas](#como-estas-imagens-foram-geradas)
 - [Como rodar os testes](#como-rodar-os-testes)
 - [Como gravar na FPGA](#como-gravar-na-fpga)
 - [Diagrama do processador](#diagrama-do-processador)
@@ -49,17 +50,24 @@ grade de tiles, quatro botões, um timer e um gerador aleatório, e todo o
 resto — movimento, crescimento, colisão, pontuação, game over,
 reinício — é código rodando no MIPS.
 
-```
-┌────────────────────────────────────────┐   40 x 30 tiles de 16x16 px
-│████████████████████████████████████████│   na saída VGA 640x480
-│█                                      █│
-│█         ▓                            █│   ▓  cabeça
-│█         ▒▒▒▒                         █│   ▒  corpo
-│█                      ●               █│   ●  comida
-│█                                      █│   █  parede
-│████████████████████████████████████████│
-└────────────────────────────────────────┘        HEX: 0 0 7
-```
+![O Snake rodando no processador](docs/snake.gif)
+
+> **Esta animação não é um mockup.** Ela é o jogo rodando de verdade no
+> processador, em simulação GHDL: um teste aperta os botões, o programa
+> MIPS executa, e cada quadro acima é o conteúdo da RAM de tiles
+> reconstruído das escritas que o processador fez no barramento. As
+> cores são a paleta do `mips_vga.vhd`. Veja
+> [Como estas imagens foram geradas](#como-estas-imagens-foram-geradas).
+
+<p align="center">
+  <img src="docs/snake.png" width="420"
+       alt="Um quadro do jogo em 640x480: moldura azul, cobra verde com
+            a cabeça mais clara, comida vermelha">
+</p>
+
+Grade de **40 × 30 tiles de 16 × 16 pixels** na saída VGA 640x480.
+Moldura azul é parede, verde é o corpo, verde-claro é a cabeça, vermelho
+é a comida. A pontuação sai nos displays de 7 segmentos, não na tela.
 
 | Controle | Função |
 |---|---|
@@ -76,6 +84,63 @@ moldura vermelha; qualquer botão começa outra partida — e esse reinício
 A sequência de comidas é diferente a cada partida: o programa conta
 ciclos enquanto espera a primeira apertada e usa a contagem como
 semente do LFSR.
+
+---
+
+---
+
+## Como estas imagens foram geradas
+
+As imagens do jogo neste README saem da **simulação**, não de uma foto
+da placa — e são geradas por dois caminhos independentes que servem de
+verificação cruzada um do outro.
+
+### 1. A animação: o barramento espionado
+
+```bash
+./run_tests.sh captura        # grava build/snake_frames.txt
+python tools/render_snake.py  # vira docs/snake.gif e docs/snake.png
+```
+
+`test/test_captura.py` roda o SoC completo com o `snake.asm` na ROM e
+**joga sozinho**: a cada passo olha onde está a comida e aperta o botão
+que aproxima a cabeça. Uma corrotina espiona `d_addr`/`d_wdata`/`d_we`
+e reconstrói a grade de tiles das escritas que o processador faz.
+
+Cada quadro da animação é, literalmente, o que o programa desenhou. A
+captura que gerou o GIF acima tem **160 passos e termina com 10
+pontos** — a cobra de 11 tiles na imagem é consequência de ter comido 10
+vezes, não de um desenho feito à mão.
+
+Isso roda com a geometria de vídeo reduzida (80 × 54 em vez de
+800 × 525), porque o laço do jogo espera a flag de quadro a cada passo e
+um quadro real são 420.000 ciclos de simulação. A grade de tiles e a
+lógica do jogo não dependem disso.
+
+### 2. A prova: os pinos VGA amostrados
+
+```bash
+./run_tests.sh captura-vga    # grava build/vga_frame.ppm
+```
+
+O caminho acima prova que o **programa** desenha certo, mas não que o
+**hardware de vídeo** transforma aquilo em pixels corretos. Para fechar
+a lacuna, este alvo roda na geometria **real** de 800 × 525 e amostra os
+pinos `vga_r`/`vga_g`/`vga_b` **pixel por pixel**, gravando um quadro
+inteiro de 640x480 — exatamente o que o monitor receberia. São 420.000
+amostras, e leva alguns minutos.
+
+Os 4 bits de cada canal viram 8 replicando o nibble (`0xA` → `0xAA`),
+que é o que o DAC resistivo da DE0-CV faz na prática.
+
+Se `docs/vga_frame.png` bate com `docs/snake.png`, o caminho
+`RAM de tiles → paleta → pixel → pino` está verificado de ponta a ponta.
+
+### O que isto não substitui
+
+Nenhuma das duas prova que os **pinos físicos** estão nos lugares certos
+no `.qsf` — isso só a placa responde. É por isso que
+`programs/vga_teste.asm` existe e deve ser rodado antes do jogo.
 
 ---
 
