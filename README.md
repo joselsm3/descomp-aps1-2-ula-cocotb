@@ -4,16 +4,18 @@ Processador MIPS de 32 bits, single-cycle, implementado em VHDL e
 sintetizado para a placa **Terasic DE0-CV** (Cyclone V `5CEBA4F23C7`,
 Quartus Prime Lite 25.1).
 
-O sistema completo tem **48 instruções**, **seis periféricos
-memory-mapped** — controlador de vídeo VGA 640x480 em modo tile, UART,
-botões com debounce, timer programável, gerador pseudoaleatório e
-displays de 7 segmentos — e duas aplicações interativas executadas pelo
-próprio processador: um **jogo Snake** na saída VGA e um jogo da
-memória pela serial.
+**Entrega: conceito B+.** O processador implementa **48 instruções**
+cobrindo os conceitos C, C+, B e B+ — aritmética e lógica de 32 bits,
+acesso a byte e halfword com byte enables, deslocamentos variáveis,
+branches contra zero, e os registradores `HI`/`LO` com `mult`/`multu`.
 
-Tudo é verificado por **237 testes automatizados** em cocotb + GHDL,
-incluindo um teste por instrução e o jogo inteiro rodando em simulação
-com entrada de botões simulada.
+Tudo verificado por **239 testes automatizados** em cocotb + GHDL, com
+**um teste por instrução** e um programa de demonstração cujos 20
+resultados são conferidos valor por valor.
+
+O repositório também contém, prontos e testados, um controlador de
+vídeo VGA, cinco periféricos e um jogo Snake em assembly — conceito
+A/A+, mantidos como material adicional.
 
 **Autor:** José Salas · Insper, 2026-2
 
@@ -21,27 +23,145 @@ com entrada de botões simulada.
 
 ## Sumário
 
-- [O jogo](#o-jogo)
-- [Como estas imagens foram geradas](#como-estas-imagens-foram-geradas)
-- [Como rodar os testes](#como-rodar-os-testes)
-- [Como gravar na FPGA](#como-gravar-na-fpga)
-- [Diagrama do processador](#diagrama-do-processador)
+**Conceito B+ — o que é entregue**
+
+- [O que é entregue no conceito B+](#o-que-é-entregue-no-conceito-b)
 - [Instruções implementadas](#instruções-implementadas)
-- [Mapa de memória](#mapa-de-memória)
-- [Os periféricos](#os-periféricos)
-- [Resultados de síntese](#resultados-de-síntese)
+- [Como rodar os testes](#como-rodar-os-testes)
 - [Caminho crítico e Fmax](#caminho-crítico-e-fmax)
-- [Programas MIPS](#programas-mips)
-- [Estrutura do repositório](#estrutura-do-repositório)
 - [Decisões de projeto](#decisões-de-projeto)
-- [Vídeo](#vídeo)
+
+**Conceito A/A+ — material adicional**
+
+- [O jogo](#o-jogo--conceito-a-material-adicional)
+- [Como estas imagens foram geradas](#como-estas-imagens-foram-geradas)
+- [Os periféricos](#os-periféricos)
+- [Mapa de memória](#mapa-de-memória)
 
 Documento gerado à parte:
 [tabela de sinais de controle por instrução](docs/tabela_de_controle.md).
 
 ---
 
-## O jogo
+## O que é entregue no conceito B+
+
+**Este é o escopo da entrega.** O processador completo, de C a B+. O
+controlador VGA, os cinco periféricos e o jogo Snake também estão neste
+repositório, prontos e testados, mas são conceito A/A+ e ficam como
+material adicional — o que falta neles é só o trabalho físico
+(validar os pinos VGA na placa e gravar os vídeos).
+
+### As 48 instruções
+
+| Etapa | Instruções | |
+|---|---|---:|
+| **C** | `add` `addu` `addi` `addiu` `sub` `subu` `slt` `sltu` `slti` `sltiu` `and` `andi` `or` `ori` `xor` `xori` `nor` `lui` `sll` `srl` `sra` `lw` `sw` `beq` `bne` `j` `jal` `jr` | 28 |
+| **C+** | `lb` `lh` `lbu` `lhu` `sb` `sh` | 6 |
+| **B** | `sllv` `srlv` `srav` `bltz` `bgez` `blez` `bgtz` `jalr` | 8 |
+| **B+** | `mult` `multu` `mfhi` `mflo` `mthi` `mtlo` | 6 |
+
+Cada uma tem teste próprio em `test/test_mips_cpu.py`, e a tabela
+completa de sinais de controle está em
+[`docs/tabela_de_controle.md`](docs/tabela_de_controle.md) — **gerada
+lendo o decoder**, então não pode discordar do hardware.
+
+### Os três comandos que mostram que funciona
+
+```bash
+./run_tests.sh cpu      # 64 testes, UM POR INSTRUÇÃO, nos casos de borda
+./run_tests.sh demo     # o programa de demonstração: 20 resultados conferidos
+cd quartus && quartus_sh --flow compile mips_core    # síntese só do processador
+```
+
+O alvo `demo` é o mais direto de mostrar: um único programa
+(`programs/demo_bmais.asm`, 198 instruções) que exercita **todos** os
+grupos exigidos e grava 20 resultados em endereços conhecidos da RAM,
+cada um conferido contra um valor calculado à mão.
+
+| Endereço | Valor | O que prova |
+|---|---|---|
+| `0x200` | `0x00375F00` | `fatorial(10)` recursivo — `jal`/`jr` com **pilha** e `mult` |
+| `0x204` `0x208` | `0x01020304` `0x05070809` | bubble sort em **bytes** com `lb`/`sb` |
+| `0x20C` | `0x12345000` | `mult` + `mflo`, produto que cabe em `LO` |
+| `0x210` | `0x3FFFFFFF` | `mult` + `mfhi`, `0x7FFFFFFF²` |
+| `0x214` `0x218` | `0xFFFFFFFE` `0x00000001` | `multu` de `0xFFFFFFFF²` |
+| `0x21C` | `0x00000000` | o **mesmo** produto com `mult`: `HI` diferente |
+| `0x220` `0x224` | `0xCAFE0001` `0xBEEF0002` | `mthi`/`mtlo` — o outro caminho de escrita de `HI`/`LO` |
+| `0x228`–`0x230` | `0xF0` `0x08000000` `0xF8000000` | `sllv` `srlv` `srav`, quantidade vinda de registrador |
+| `0x234` | `0x00000A65` | tabela verdade dos **12** casos de `bltz`/`bgez`/`blez`/`bgtz` |
+| `0x238` | `0x00000001` | `jalr` saltou e voltou |
+| `0x23C`–`0x248` | `0xFFFFFFFF` `0xFF` `0xFFFF8000` `0x8000` | `lb`/`lbu`/`lh`/`lhu`, extensão de sinal vs zero |
+
+Um segundo teste confere que o bubble sort escreve **um byte por vez**:
+que cada `sb` ativa exatamente um byte enable, e que o byte enable
+corresponde aos 2 bits baixos do endereço. Sem isso o sort poderia estar
+funcionando por read-modify-write disfarçado, sem exercitar o C+.
+
+### Síntese: o processador sozinho
+
+> `quartus/mips_core.qsf` — mesmo device e mesma placa, sem periférico
+> nenhum: core + ROM + RAM, com PC e instrução nos displays para a
+> síntese não podar o design. ROM carregada com `demo_bmais.asm`.
+
+| Recurso | Usado | Disponível | % |
+|---|---:|---:|---:|
+| **Lógica (ALMs)** | **1.524** | 18.480 | **8 %** |
+| Registradores | 1.165 | — | — |
+| **Memória de bloco** | **32.768 bits** | 3.153.920 | **1 %** |
+| Blocos M10K | 4 | 308 | 1 % |
+| **Blocos DSP** | **6** | 66 | **9 %** |
+| Pinos de I/O | 63 | 224 | 28 % |
+
+Os 4 blocos M10K são a RAM de dados (1024 × 32). Os 6 DSP são o
+multiplicador 32×32 → 64 de `mult`/`multu`. A ROM **não** usa M10K: ela
+é combinacional, porque o fetch acontece no mesmo ciclo, e um bloco de
+memória não tem porta de leitura combinacional — então fica em lógica.
+
+| Domínio | Fmax | Rodando a | Slack de setup | TNS |
+|---|---:|---:|---:|---:|
+| **`CLK_CPU`** | **32,90 MHz** | 25 MHz | **+4,803 ns** | 0,000 |
+| `CLOCK_50` | 321,65 MHz | 50 MHz | +13,6 ns | 0,000 |
+
+Modelo *Slow 1100mV 85C*, o pior caso. Caminho crítico:
+
+```
+de     mips_cpu|mips_pc_reg|pc_int[8]
+até    mips_ram|...|ram_block1a0~portb_address_reg8
+       11 níveis de lógica, chegada em 21,329 ns
+```
+
+Mesmo caminho do sistema completo — `PC → ROM → banco → ULA → endereço
+da RAM` — mas com **3,5× mais folga** (+4,80 ns contra +1,36 ns),
+porque a ROM é menor e não há periféricos disputando roteamento. Veja
+[Caminho crítico](#caminho-crítico-e-fmax) para a análise do porquê
+desse caminho.
+
+Note que 32,90 MHz ainda é **menor que 50 MHz**: o divisor por 2 não é
+conservadorismo, é necessidade — e isso é mensurável, não opinião.
+
+### Na placa
+
+```bash
+python tools/asm.py programs/demo_bmais.asm --vhdl src/mips_rom_init.vhd
+cd quartus && quartus_sh --flow compile mips_core
+# grave quartus/mips_core.sof pelo Programmer (JTAG)
+```
+
+`SW(9)` é o reset; `SW(0)` escolhe se os displays mostram o PC ou a
+instrução atual; `LEDR(1)` acende se o processador encontrar uma
+instrução que o decoder não implementa. Depois do reset o programa roda
+e para num laço no fim — e aí o PC congela nos displays, que é o jeito
+de ver na placa que ele chegou ao final.
+
+---
+
+## O jogo — conceito A+, material adicional
+
+> Esta parte **não é o escopo entregue**; o que está sendo entregue é
+> o [conceito B+](#o-que-é-entregue-no-conceito-b). O jogo e os
+> periféricos estão aqui prontos e testados, e o que falta neles é
+> apenas o trabalho físico: validar os pinos VGA na placa e gravar
+> os vídeos.
 
 **Snake**, escrito em assembly MIPS (`programs/snake.asm`, 388
 instruções) e executado pelo processador deste repositório. Não existe
@@ -156,6 +276,8 @@ no `.qsf` — isso só a placa responde. É por isso que
 
 ---
 
+---
+
 ## Como rodar os testes
 
 Toda a verificação é automatizada em **cocotb + GHDL**. Um único
@@ -199,6 +321,7 @@ Alvos individuais:
 | `ram` | 2 | leitura/escrita, byte enables |
 | `cpu` | 64 | **uma instrução por teste**, nos casos de borda |
 | `programa` | 2 | Fibonacci real, estado final verificado |
+| `demo` | 2 | **programa de C a B+**, 20 resultados conferidos + byte enables |
 | `uart` | 12 | protocolo 8N1 decodificado bit a bit, loopback, overrun |
 | `vga` | 3 | linha de 800 ciclos, quadro de 525 linhas, polaridade — na **geometria real** |
 | `vga_tela` | 9 | tiles, paleta, cor de fundo, flag de quadro, `ENABLE` |
@@ -208,7 +331,7 @@ Alvos individuais:
 | `soc` | 3 | decodificador de endereços, RAM vs periférico |
 | `soc_perif` | 3 | **todos** os periféricos acessados por `lw`/`sw` reais |
 | `snake` | 9 | **o jogo**: arena, movimento, botões, colisão, comer, reinício |
-| **Total** | **237** | |
+| **Total** | **239** | |
 
 A suíte inteira leva cerca de **5 minutos**, dominada pelo teste de
 temporização do VGA (um quadro real são 420.000 ciclos) e pelo teste do
@@ -774,15 +897,20 @@ diferença entre os clocks do transmissor e do receptor.
 
 > Números extraídos de `quartus/mips.fit.summary` (Fitter) e
 > `quartus/mips.sta.rpt` (Timing Analyzer), compilação completa do
-> `top_de0cv` com **`programs/snake.asm`** na ROM — a aplicação que de
-> fato é gravada.
+> `top_de0cv` — o **sistema inteiro**, com os seis periféricos.
+>
+> A ROM carregada é a `demo_bmais.asm`, que é a versionada em
+> `src/mips_rom_init.vhd`. Para os números com o jogo na ROM, veja
+> [a comparação por programa](#por-que-o-programa-na-rom-afeta-os-números).
+> Para o processador **sozinho**, que é o escopo entregue, veja
+> [Síntese: o processador sozinho](#síntese-o-processador-sozinho).
 
 ### Área e memória
 
 | Recurso | Usado | Disponível | % |
 |---|---:|---:|---:|
-| **Lógica (ALMs)** | **1.883** | 18.480 | **10 %** |
-| Registradores | 1.514 | — | — |
+| **Lógica (ALMs)** | **1.747** | 18.480 | **9 %** |
+| Registradores | 1.507 | — | — |
 | **Memória de bloco** | **40.960 bits** | 3.153.920 | **1 %** |
 | Blocos M10K | 5 | 308 | **2 %** |
 | **Blocos DSP** | **6** | 66 | **9 %** |
@@ -821,31 +949,31 @@ os dois compartilham o clock. Veja
 
 | Módulo | ALMs |
 |---|---:|
-| `top_de0cv` (total) | **1.882,5** |
-| ├ `mips_soc` | 1.833,3 |
-| │ ├ `mips_cpu` | 1.257,2 |
-| │ │ ├ `mips_reg_file` | **699,5** |
-| │ │ ├ `ULA` principal (shifter 70,7 + somador 60,6 + flags) | 213,5 |
-| │ │ ├ `mips_hilo` | 85,7 |
-| │ │ ├ `mux` de escrita do banco | 79,1 |
-| │ │ ├ `mips_decoder` | 32,0 |
-| │ │ ├ `mips_load_extend` | 31,1 |
+| `top_de0cv` (total) | **1.746,5** |
+| ├ `mips_soc` | 1.690,3 |
+| │ ├ `mips_cpu` | 1.268,0 |
+| │ │ ├ `mips_reg_file` | **708,4** |
+| │ │ ├ `ULA` principal (shifter 69,7 + somador 60,9 + flags) | 216,7 |
+| │ │ ├ `mips_hilo` | 87,3 |
+| │ │ ├ `mux` de escrita do banco | 77,8 |
+| │ │ ├ `mips_decoder` | 29,2 |
+| │ │ ├ `mips_load_extend` | 28,0 |
 | │ │ └ demais (ULAs de PC+4 e branch, muxes, PC, store align) | ~104 |
-| │ ├ **`mips_rom`** (combinacional, em lógica) | **274,5** |
-| │ ├ `periph_timer` | 65,2 |
-| │ ├ `periph_buttons` | 55,5 |
-| │ ├ `mips_uart` (rx 23,3 + tx 19,3) | 47,7 |
-| │ ├ **`mips_vga`** (inclui `vga_sync`, 16,3) | **38,2** |
-| │ ├ `periph_lfsr` | 22,9 |
-| │ ├ `periph_hex` | 7,7 |
+| │ ├ **`mips_rom`** (combinacional, em lógica) | **131,3** |
+| │ ├ `periph_timer` | 66,3 |
+| │ ├ `periph_buttons` | 55,0 |
+| │ ├ `mips_uart` (rx 23,2 + tx 20,3) | 48,4 |
+| │ ├ **`mips_vga`** (inclui `vga_sync`, 16,5) | **36,5** |
+| │ ├ `periph_lfsr` | 24,8 |
+| │ ├ `periph_hex` | 7,2 |
 | │ ├ `mips_ram` | **0** (inteira em M10K) |
-| │ └ decodificador de endereços + mux de leitura | ~64 |
-| └ displays, LEDs, divisor de clock | 49,2 |
+| │ └ decodificador de endereços + mux de leitura | ~52 |
+| └ displays, LEDs, divisor de clock | 56,2 |
 
 Três coisas que esta tabela mostra:
 
-1. **O banco de registradores é o módulo mais caro do projeto** — 700
-   ALMs, 37 % do total. São 1024 flip-flops mais dois multiplexadores
+1. **O banco de registradores é o módulo mais caro do projeto** — 708
+   ALMs, 41 % do total. São 1024 flip-flops mais dois multiplexadores
    de leitura de 32 para 1, de 32 bits cada. Duas portas de leitura
    assíncronas não são mapeáveis em M10K;
 2. **o controlador de vídeo inteiro custa 38 ALMs**, 2 % do projeto. O
@@ -853,10 +981,10 @@ Três coisas que esta tabela mostra:
    lógica — que é exatamente o objetivo do modo tile. Os periféricos de
    apoio somam mais que ele porque são contadores largos: 32 bits no
    timer, quatro de 18 bits no debounce dos botões;
-3. **a ROM custa 274 ALMs** com este programa. Era 77 com o
-   `vga_teste.asm`, de 110 palavras. A ROM é combinacional e fica em
-   lógica, então seu tamanho acompanha o número de constantes distintas
-   do programa — veja a seção abaixo.
+3. **a ROM custa 131 ALMs** com este programa, e chega a 274 com o
+   `snake.asm`. Ela é combinacional e fica em lógica, então seu tamanho
+   acompanha o número de constantes distintas do programa — veja a
+   seção abaixo.
 
 ### Como reproduzir estes números
 
@@ -895,15 +1023,19 @@ dele para aquele programa específico.
 
 Dá para ver o efeito na própria evolução deste projeto:
 
-| ROM | ALMs | Fmax `CLK_CPU` | Slack |
-|---|---:|---:|---:|
-| `vga_teste.asm` (110 palavras) | 1.696 | 28,29 MHz | +2,328 ns |
-| **`snake.asm` (388 palavras)** | **1.883** | **26,82 MHz** | **+1,360 ns** |
+| ROM | Palavras | ALMs | ALMs da ROM | Fmax `CLK_CPU` | Slack |
+|---|---:|---:|---:|---:|---:|
+| `vga_teste.asm` | 110 | 1.696 | 77 | 28,29 MHz | +2,328 ns |
+| **`demo_bmais.asm`** | **198** | **1.747** | **131** | **28,25 MHz** | **+2,303 ns** |
+| `snake.asm` | 388 | 1.883 | 274 | 26,82 MHz | +1,360 ns |
+
+Três compilações do **mesmo RTL**, só trocando o programa na ROM.
 
 O programa maior usa mais constantes distintas, então a ROM
 combinacional fica maior e mais lenta — e ela está **dentro** do
-caminho crítico (`PC → ROM → banco → ULA → RAM`). Por isso os números
-da tabela de área acima são os do `snake.asm`: é o que vai para a placa.
+caminho crítico (`PC → ROM → banco → ULA → RAM`). A linha em negrito é
+a que está versionada em `src/mips_rom_init.vhd`, e é de onde saem os
+números da tabela de área acima.
 
 ---
 
@@ -913,8 +1045,13 @@ da tabela de área acima são os do `snake.asm`: é o que vai para a placa.
 
 | Domínio | Fmax | Período | Rodando a | Slack de setup |
 |---|---:|---:|---:|---:|
-| **`CLK_CPU`** (processador + VGA) | **26,82 MHz** | 37,3 ns | **25 MHz** | **+1,360 ns** |
-| `CLOCK_50` (divisor de clock) | 334,90 MHz | 3,0 ns | 50 MHz | +13,598 ns |
+| **`CLK_CPU`** (processador + VGA) | **28,25 MHz** | 35,4 ns | **25 MHz** | **+2,303 ns** |
+| `CLOCK_50` (divisor de clock) | 334,67 MHz | 3,0 ns | 50 MHz | +13,6 ns |
+
+> Estes são os números do **sistema completo**. Para o processador
+> sozinho — o escopo entregue — o Fmax sobe para 32,90 MHz e o slack
+> para +4,803 ns; veja
+> [Síntese: o processador sozinho](#síntese-o-processador-sozinho).
 
 Modelo *Slow 1100mV 85C* — o pior caso: chip lento, quente, tensão
 baixa. **TNS = 0,000**: nenhum caminho violado. Hold também fecha
@@ -927,12 +1064,12 @@ do divisor. O processador e o controlador de vídeo estão no mesmo
 ### O pior caminho crítico
 
 ```
-de     mips_cpu|mips_pc_reg|pc_int[2]                       (registrador do PC)
-até    mips_ram|altsyncram|ram_block1a0~portb_address_reg5  (endereço de leitura do M10K)
+de     mips_cpu|mips_pc_reg|pc_int[8]                       (registrador do PC)
+até    mips_ram|altsyncram|ram_block1a0~portb_address_reg    (endereço de leitura do M10K)
 
-atraso de chegada    : 28,770 ns
-níveis de lógica     : 13
-slack                : +1,360 ns
+níveis de lógica     : 11
+slack                : +2,303 ns   (sistema completo)
+                       +4,803 ns   (processador sozinho)
 ```
 
 Em termos do datapath:
@@ -974,8 +1111,9 @@ caminho.
 
 O fetch tem que acontecer no mesmo ciclo, então a ROM lê sem clock — e
 um bloco M10K não tem porta de leitura combinacional. Ela vira lógica:
-274 ALMs e níveis compartilhados com o resto do caminho. É também por
-isso que **o programa carregado muda o Fmax**.
+131 ALMs com o programa atual (274 com o jogo), e níveis
+compartilhados com o resto do caminho. É também por isso que **o
+programa carregado muda o Fmax**.
 
 **3. O destino é capturado na borda de DESCIDA, então o orçamento é
 meio período.**
@@ -1011,18 +1149,21 @@ E, por sorte útil, 25 MHz **é** o pixel clock de 640x480 — o que
 transformou uma restrição de timing na simplificação central do projeto.
 Veja [Um clock só para tudo](#um-clock-só-para-tudo).
 
-### A margem é de 1,36 ns, e isso é apertado
+### A margem depende do programa, e isso é um risco real
 
-Vale ser honesto: 1,36 ns em 40 ns são **3,4 % de folga**. É slack
-positivo no pior corner (TNS zero, hold e pulso mínimo também
-fechando), então o projeto está fechado e funciona — mas a margem
-encolheu de 2,33 ns conforme o programa na ROM cresceu, porque a ROM
-combinacional está no caminho crítico.
+A folga do sistema completo vai de **+2,30 ns** com a ROM atual a
+**+1,36 ns** com o `snake.asm` — de 5,8 % a 3,4 % do período. Nos dois
+casos o slack é positivo no pior corner, com TNS zero e hold fechando,
+então o projeto está fechado. Mas a tendência é clara: a ROM é
+combinacional e está no caminho crítico, então **um programa muito
+maior pode não fechar timing**.
 
-A consequência prática: **um programa muito maior pode não fechar
-timing**. Se isso acontecer, as saídas, em ordem de preferência, são
-dividir o clock por 3 (16,7 MHz — e aí o VGA precisaria de PLL própria)
-ou registrar a saída da ROM, o que quebraria o single-cycle.
+Se isso acontecer, as saídas em ordem de preferência são dividir o
+clock por 3 (16,7 MHz — e aí o VGA precisaria de PLL própria) ou
+registrar a saída da ROM, o que quebraria o single-cycle.
+
+No escopo entregue isso não é problema: o processador sozinho tem
++4,80 ns, o dobro da folga.
 
 ### O caminho que foi eliminado
 
@@ -1051,7 +1192,7 @@ custo de timing.
 |---|---|---|
 | Somador com cadeia de carry dedicada (`+`) | Fmax várias vezes maior | Descaracterizaria a ULA estrutural do APS1, que é entregável |
 | Pipeline de 5 estágios | Fmax muito maior | A rubrica pede **single-cycle** |
-| ROM em M10K com saída registrada | Tiraria 274 ALMs e vários níveis do caminho | O fetch passaria a custar 2 ciclos, quebrando o single-cycle |
+| ROM em M10K com saída registrada | Tiraria 131–274 ALMs e vários níveis do caminho | O fetch passaria a custar 2 ciclos, quebrando o single-cycle |
 | Somadores dedicados para PC+4 e branch | Pequeno: não estão no caminho crítico | Baixo retorno |
 | RAM com leitura registrada na subida | Dobraria o orçamento do caminho | `lw` passaria a custar 2 ciclos |
 
@@ -1234,6 +1375,7 @@ aps1.2/
 │   │
 │   ├── mips_word_toplevel.vhd     core + memórias (usado em simulação)
 │   ├── mips_soc.vhd               SoC: core + memórias + 6 periféricos
+│   ├── top_de0cv_core.vhd         TOPLEVEL só do processador (B+)
 │   ├── top_de0cv.vhd              TOPLEVEL DA FPGA
 │   └── toplevel_ula.vhd           toplevel auxiliar (teste da ULA em SW/LEDR)
 │
@@ -1248,6 +1390,7 @@ aps1.2/
 │   ├── test_mips_ram.py
 │   ├── test_mips_cpu.py           UM TESTE POR INSTRUÇÃO
 │   ├── test_mips_programa.py      programa real no processador completo
+│   ├── test_demo_bmais.py         os 20 resultados do demo de C a B+
 │   ├── test_uart.py               protocolo serial bit a bit
 │   ├── test_vga.py                temporização na geometria REAL
 │   ├── test_vga_tela.py           tiles e paleta, geometria reduzida
@@ -1259,6 +1402,7 @@ aps1.2/
 │   └── test_snake.py              O JOGO rodando no processador
 │
 ├── programs/                      assembly MIPS versionado
+│   ├── demo_bmais.asm             demonstração de C a B+ (ENTREGA)
 │   ├── snake.asm                  O JOGO (conceito A+)
 │   ├── vga_teste.asm              validação do hardware na placa
 │   ├── perif_test.asm             exercita todos os periféricos
@@ -1272,7 +1416,9 @@ aps1.2/
 │   └── asm.py                     montador MIPS
 │
 └── quartus/
-    ├── mips.qpf / mips.qsf        projeto (117 pinos da DE0-CV)
+    ├── mips.qpf / mips.qsf        sistema completo (117 pinos)
+    ├── mips_core.qpf / .qsf       SÓ O PROCESSADOR (conceito B+)
+    ├── mips_core.sdc              restrições do projeto do core
     ├── mips.sdc                   restrições de tempo
     └── path.tcl                   imprime os piores caminhos críticos
 ```

@@ -9,6 +9,7 @@
 #   make ram          so a RAM
 #   make cpu          so o core do processador (um teste por instrucao)
 #   make programa     so o teste do processador completo com programa real
+#   make demo         programa que cobre C a B+, com 20 resultados conferidos
 #   make uart         so o periferico UART (conceito A)
 #   make vga          controlador de video: temporizacao real + conteudo
 #   make vga_tela     so o conteudo da tela (geometria reduzida, rapido)
@@ -113,8 +114,10 @@ SOC_SOURCES := $(CPU_SOURCES) \
 # (210 ALMs, 0 DSP, 0 bits de memoria). Com a aplicacao real na ROM os
 # numeros do README passam a descrever o circuito que de fato existe.
 #
-# O programa padrao e o snake.asm, a aplicacao do conceito A+.
-ROM_PROGRAM ?= $(PROGS)/snake.asm
+# O programa padrao e o demo_bmais.asm, que cobre os conceitos C a B+ --
+# o escopo entregue. O snake.asm (conceito A+) continua no repo e tem
+# os proprios alvos; para grava-lo na placa, veja o README.
+ROM_PROGRAM ?= $(PROGS)/demo_bmais.asm
 
 # -------------------------------------------------------------------------
 # Alvo padrao da inclusao do cocotb (sobrescrito por cada alvo real)
@@ -141,7 +144,7 @@ include $(shell cocotb-config --makefiles)/Makefile.sim
 # 'all: sim', e definir 'all' de novo aqui apenas acrescenta
 # pre-requisitos ao alvo existente -- o 'sim' dele continuaria rodando,
 # repetindo a ULA (TOPLEVEL padrao) no fim da suite.
-tests: asm ula tabela rom ram cpu programa uart vga periph soc soc_perif snake
+tests: asm ula tabela rom ram cpu programa demo uart vga periph soc soc_perif snake
 	@echo ""
 	@echo "================================"
 	@echo " TODOS OS TESTES PASSARAM"
@@ -198,6 +201,19 @@ programa:
 	                          $(SRC)/mips_rom.vhd \
 	                          $(SRC)/mips_ram.vhd \
 	                          $(SRC)/mips_word_toplevel.vhd"
+
+# Programa de demonstracao dos conceitos C a B+, no processador
+# completo (core + ROM + RAM, sem periferico nenhum -- o escopo do B+).
+#
+# Grava 20 resultados em enderecos conhecidos da RAM e o teste confere
+# valor por valor, com a conta de cada um documentada.
+DEMO_ASM ?= $(PROGS)/demo_bmais.asm
+DEMO_PKG := ../build/mips_rom_init_demo.vhd
+
+demo:
+	mkdir -p ../build
+	$(PYTHON) $(TOOLS)/asm.py $(DEMO_ASM) --vhdl $(DEMO_PKG)
+	$(MAKE) sim TOPLEVEL=mips_word_toplevel 	            MODULE=test_demo_bmais 	            SIM_BUILD=sim_build/demo 	            VHDL_SOURCES="$(CPU_SOURCES) 	                          $(DEMO_PKG) 	                          $(SRC)/mips_rom.vhd 	                          $(SRC)/mips_ram.vhd 	                          $(SRC)/mips_word_toplevel.vhd"
 
 # Periferico UART. CLKS_PER_BIT e reduzido via generic para a
 # simulacao nao gastar milhares de ciclos por byte: o protocolo e o
@@ -338,5 +354,5 @@ rom-gen:
 clean::
 	rm -rf sim_build __pycache__ results.xml *.vcd
 
-.PHONY: tests ula tabela rom ram cpu programa uart vga vga_tela periph botoes timer lfsr soc soc_perif snake captura captura-vga asm rom-gen
+.PHONY: tests ula tabela rom ram cpu programa demo uart vga vga_tela periph botoes timer lfsr soc soc_perif snake captura captura-vga asm rom-gen
 

@@ -42,6 +42,23 @@ fi
 
 TARGET="${1:-tests}"
 
+# As variaveis de ambiente que os testes leem precisam ser REPASSADAS
+# para dentro do container: 'VAR=x ./run_tests.sh alvo' sozinho nao
+# chega la, porque o docker run nao herda o ambiente do shell.
+#
+# Sem isto, CAPTURA_PASSOS=420 era silenciosamente ignorado e a captura
+# saia com o valor padrao -- o que e pior que falhar, porque parece ter
+# funcionado.
+ENV_ARGS=()
+for var in CAPTURA_PASSOS CAPTURA_VGA ROM_PROGRAM_NAME; do
+    valor="${!var:-}"
+    if [ -n "$valor" ]; then
+        ENV_ARGS+=(-e "$var=$valor")
+        echo ">>> repassando $var=$valor"
+    fi
+done
+
 echo ">>> rodando 'make $TARGET' em $IMAGE"
-docker run --rm -v "$MOUNT":/var/www -w /var/www "$IMAGE" \
+docker run --rm ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} \
+    -v "$MOUNT":/var/www -w /var/www "$IMAGE" \
     make -C /var/www/test "$TARGET"

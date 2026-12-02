@@ -75,6 +75,13 @@ set_global_assignment -name VHDL_FILE ../src/mips_soc.vhd
 # toplevel da FPGA (TOP_LEVEL_ENTITY)
 set_global_assignment -name VHDL_FILE ../src/top_de0cv.vhd
 
+# Toplevel alternativo, so com o processador (escopo do conceito B+).
+# Nao e o TOP_LEVEL_ENTITY deste projeto -- ele e o topo do
+# quartus/mips_core.qsf. Esta listado aqui porque test_projeto.py exige
+# que todo src/*.vhd apareca no .qsf: um arquivo que ninguem registra
+# nao vai para a FPGA, e foi assim que mips_cpu.vhd quase ficou de fora.
+set_global_assignment -name VHDL_FILE ../src/top_de0cv_core.vhd
+
 # toplevels auxiliares (nao sao o top do projeto)
 set_global_assignment -name VHDL_FILE ../src/toplevel_ula.vhd
 set_global_assignment -name VHDL_FILE ../src/TOP_LEVEL.vhd
