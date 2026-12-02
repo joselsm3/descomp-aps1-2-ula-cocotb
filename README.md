@@ -133,8 +133,20 @@ amostras, e leva alguns minutos.
 Os 4 bits de cada canal viram 8 replicando o nibble (`0xA` → `0xAA`),
 que é o que o DAC resistivo da DE0-CV faz na prática.
 
-Se `docs/vga_frame.png` bate com `docs/snake.png`, o caminho
-`RAM de tiles → paleta → pixel → pino` está verificado de ponta a ponta.
+<p align="center">
+  <img src="docs/vga_frame.png" width="420"
+       alt="Quadro capturado dos pinos VGA: moldura azul, cabeça verde-clara, comida vermelha">
+</p>
+
+<p align="center"><em>Captura dos pinos <code>vga_r/g/b</code>, pixel por
+pixel, na geometria real. A cobra tem um tile só porque esta captura é
+de poucos passos depois do reset — um quadro real custa 420.000
+amostras.</em></p>
+
+As cores batem com as da animação, e os dois cantos opostos são parede
+azul: o caminho `RAM de tiles → paleta → pixel → pino` está verificado
+de ponta a ponta. O próprio teste já checa isso, para um PPM todo preto
+(ENABLE caído ou sincronismo desalinhado) não passar despercebido.
 
 ### O que isto não substitui
 

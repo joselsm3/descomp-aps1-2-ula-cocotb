@@ -176,9 +176,18 @@ def botao_para_a_comida(cabeca, comida):
     return 0
 
 
-@cocotb.test()
+@cocotb.test(skip=os.environ.get("CAPTURA_VGA", "0") == "1")
 async def captura_tiles(dut):
-    """Grava a grade de tiles a cada passo do jogo, jogando sozinho."""
+    """Grava a grade de tiles a cada passo do jogo, jogando sozinho.
+
+    PULADO quando CAPTURA_VGA=1, para os dois alvos nao se atropelarem.
+    O alvo 'captura-vga' roda com CAPTURA_PASSOS=4 (um quadro real sao
+    420.000 ciclos, entao jogar muito ali e caro) -- e sem este skip
+    esta captura reescrevia o snake_frames.txt com 4 quadros, apagando
+    a animacao de 160 que o alvo 'captura' tinha acabado de gravar.
+    Os dois testes gravam arquivos diferentes, mas rodavam no mesmo
+    processo.
+    """
     tela = await inicia(dut)
 
     SAIDA.mkdir(parents=True, exist_ok=True)
