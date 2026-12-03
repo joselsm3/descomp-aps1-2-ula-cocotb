@@ -34,7 +34,11 @@ set_global_assignment -name VHDL_FILE ../src/ula_32bits.vhd
 set_global_assignment -name VHDL_FILE ../src/ula_flags.vhd
 set_global_assignment -name VHDL_FILE ../src/ula_shifter.vhd
 set_global_assignment -name VHDL_FILE ../src/ula.vhd
-set_global_assignment -name VHDL_FILE ../src/mips_rom_init.vhd
+# Pacote de ROM PROPRIO deste projeto. O mips.qsf usa o
+# mips_rom_init.vhd, com o jogo; aqui vai o demo_bmais.asm, que e o
+# programa do conceito B+. Os dois declaram o mesmo nome de pacote, mas
+# como sao projetos separados nunca se encontram no mesmo netlist.
+set_global_assignment -name VHDL_FILE ../src/mips_rom_init_core.vhd
 set_global_assignment -name VHDL_FILE ../src/mips_rom.vhd
 set_global_assignment -name VHDL_FILE ../src/mips_ram.vhd
 set_global_assignment -name VHDL_FILE ../src/mips_pc_reg.vhd

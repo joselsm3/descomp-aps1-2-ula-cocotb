@@ -21,6 +21,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 SRC = RAIZ / "src"
 QSF = RAIZ / "quartus" / "mips.qsf"
+QSF_CORE = RAIZ / "quartus" / "mips_core.qsf"
 MAKEFILE = RAIZ / "test" / "Makefile"
 
 
@@ -28,10 +29,20 @@ def fontes_no_disco() -> set[str]:
     return {p.name for p in SRC.glob("*.vhd")}
 
 
-def fontes_no_qsf() -> set[str]:
-    texto = QSF.read_text()
+def fontes_de(qsf) -> set[str]:
     # set_global_assignment -name VHDL_FILE ../src/arquivo.vhd
-    return set(re.findall(r"VHDL_FILE\s+\.\./src/([\w.]+\.vhd)", texto))
+    return set(re.findall(r"VHDL_FILE\s+\.\./src/([\w.]+\.vhd)", qsf.read_text()))
+
+
+def fontes_no_qsf() -> set[str]:
+    """Fontes registradas em QUALQUER um dos projetos Quartus.
+
+    Sao dois: mips.qsf (sistema completo, com o jogo na ROM) e
+    mips_core.qsf (so o processador, com o demo do conceito B+). Cada um
+    tem o seu pacote de ROM, entao um arquivo estar em so um dos dois e
+    normal -- o que nao pode e nao estar em nenhum.
+    """
+    return fontes_de(QSF) | fontes_de(QSF_CORE)
 
 
 def test_todo_vhd_esta_no_qsf():

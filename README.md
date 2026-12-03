@@ -341,34 +341,46 @@ jogo.
 
 ## Como gravar na FPGA
 
-### 1. Escolher o programa
+### 0. Os bitstreams já estão prontos
 
-A ROM é gerada a partir de um arquivo `.asm` versionado:
-
-```bash
-python tools/asm.py programs/snake.asm --vhdl src/mips_rom_init.vhd
+```
+bitstreams/vga_teste.sof    valida o hardware -- GRAVE ESTE PRIMEIRO
+bitstreams/snake.sof        o jogo
 ```
 
-O padrão é `programs/snake.asm` — o jogo do conceito A+, e o que está
-versionado em `src/mips_rom_init.vhd`. Veja
-[Programas MIPS](#programas-mips) para as outras opções, em especial
-`vga_teste.asm`, que vale rodar primeiro.
+```bash
+quartus_pgm -c 1 -m jtag -o "p;bitstreams/vga_teste.sof"
+quartus_pgm -c 1 -m jtag -o "p;bitstreams/snake.sof"
+```
+
+Com o `vga_teste.sof` você deve ver moldura azul fechada, uma faixa com
+as 16 cores da paleta e um bloco branco por botão apertado. Se isso
+aparece, o hardware de vídeo está certo e o jogo vai funcionar.
+
+### 1. Ou compilar do zero
+
+São **dois projetos Quartus**, cada um com o seu programa na ROM:
+
+| Projeto | Toplevel | ROM | Para quê |
+|---|---|---|---|
+| `mips` | `top_de0cv` | `src/mips_rom_init.vhd` ← `snake.asm` | o sistema completo, com VGA e periféricos |
+| `mips_core` | `top_de0cv_core` | `src/mips_rom_init_core.vhd` ← `demo_bmais.asm` | só o processador (conceito B+) |
+
+```bash
+cd quartus
+quartus_sh --flow compile mips        # o jogo
+quartus_sh --flow compile mips_core   # só o processador
+```
+
+Para trocar o programa de um deles, regenere o pacote da ROM
+correspondente (`make -C test rom-gen` gera os dois a partir dos `.asm`
+versionados).
 
 > O programa na ROM **muda os números de síntese**. A ROM é um array
 > constante e o Quartus propaga constantes através dela; veja
 > [Por que o programa na ROM afeta os números](#por-que-o-programa-na-rom-afeta-os-números).
 
-### 2. Compilar
-
-```bash
-cd quartus
-quartus_sh --flow compile mips
-```
-
-Gera `quartus/mips.sof`, que se grava pelo Programmer do Quartus
-(modo JTAG).
-
-### 3. Ligar o monitor
+### 2. Ligar o monitor
 
 Um cabo **VGA** no conector DB15 da placa. O modo é 640x480 @ 59,5 Hz,
 que qualquer monitor VGA aceita (veja
@@ -377,7 +389,7 @@ que qualquer monitor VGA aceita (veja
 Nada mais é necessário: o jogo usa só o monitor, os botões e os
 displays da própria placa.
 
-### 4. Jogar
+### 3. Jogar
 
 1. **`SW(9)`** para cima e para baixo — isso é o reset.
 2. **`SW(8)` em `0`** — os displays mostram a pontuação.

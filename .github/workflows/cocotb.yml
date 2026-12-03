@@ -103,11 +103,14 @@ jobs:
     - name: Confiar no diretorio do checkout
       run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-    - name: ROM gerada bate com o .asm
+    # Sao dois pacotes de ROM, um por projeto Quartus: o mips.qsf usa o
+    # mips_rom_init.vhd (o jogo) e o mips_core.qsf usa o
+    # mips_rom_init_core.vhd (o demo do conceito B+).
+    - name: ROMs geradas batem com os .asm
       run: |
         make -C test rom-gen
-        if ! git diff --exit-code -- src/mips_rom_init.vhd; then
-          echo "::error::src/mips_rom_init.vhd esta dessincronizado do .asm."
+        if ! git diff --exit-code -- src/mips_rom_init.vhd src/mips_rom_init_core.vhd; then
+          echo "::error::um dos pacotes de ROM esta dessincronizado do .asm."
           echo "Rode 'make -C test rom-gen' e commite o resultado."
           exit 1
         fi

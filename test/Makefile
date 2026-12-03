@@ -114,10 +114,17 @@ SOC_SOURCES := $(CPU_SOURCES) \
 # (210 ALMs, 0 DSP, 0 bits de memoria). Com a aplicacao real na ROM os
 # numeros do README passam a descrever o circuito que de fato existe.
 #
-# O programa padrao e o demo_bmais.asm, que cobre os conceitos C a B+ --
-# o escopo entregue. O snake.asm (conceito A+) continua no repo e tem
-# os proprios alvos; para grava-lo na placa, veja o README.
-ROM_PROGRAM ?= $(PROGS)/demo_bmais.asm
+# Sao DOIS pacotes de ROM, um por projeto Quartus:
+#
+#   src/mips_rom_init.vhd        <- snake.asm      (mips.qsf, o sistema
+#                                                   completo que vai para
+#                                                   a placa)
+#   src/mips_rom_init_core.vhd   <- demo_bmais.asm (mips_core.qsf, so o
+#                                                   processador, conceito B+)
+#
+# Antes os dois projetos disputavam o mesmo arquivo, e trocar o programa
+# para gravar o jogo deixava os numeros do B+ inconsistentes.
+ROM_PROGRAM ?= $(PROGS)/snake.asm
 
 # -------------------------------------------------------------------------
 # Alvo padrao da inclusao do cocotb (sobrescrito por cada alvo real)
@@ -348,8 +355,11 @@ asm:
 # Regera o pacote VHDL com o conteudo da ROM a partir do assembly.
 # Fica como dependencia de 'rom' para o .vhd nunca ficar dessincronizado
 # do .asm versionado.
+CORE_PROGRAM ?= $(PROGS)/demo_bmais.asm
+
 rom-gen:
-	$(PYTHON) $(TOOLS)/asm.py $(ROM_PROGRAM) --vhdl $(SRC)/mips_rom_init.vhd
+	$(PYTHON) $(TOOLS)/asm.py $(ROM_PROGRAM)  --vhdl $(SRC)/mips_rom_init.vhd
+	$(PYTHON) $(TOOLS)/asm.py $(CORE_PROGRAM) --vhdl $(SRC)/mips_rom_init_core.vhd
 
 clean::
 	rm -rf sim_build __pycache__ results.xml *.vcd

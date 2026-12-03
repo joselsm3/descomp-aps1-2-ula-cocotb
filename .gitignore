@@ -57,3 +57,13 @@ tools/__pycache__/
 # (src/mips_rom_init.vhd) NAO entra aqui: ele e versionado, porque o
 # Quartus precisa dele para compilar.
 build/
+
+# Os RESUMOS de sintese sao a evidencia da entrega -- area, Fmax e slack.
+# Ficam versionados de proposito, apesar da regra quartus/*.summary acima.
+# Os .rpt completos continuam de fora: sao centenas de KB de detalhe que
+# o Quartus regenera a cada compilacao.
+!quartus/mips.fit.summary
+!quartus/mips.sta.summary
+!quartus/mips_core.fit.summary
+!quartus/mips_core.sta.summary
+quartus/*.jditmp
